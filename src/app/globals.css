@@ -1,0 +1,143 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: light only;
+
+  --bg-canvas: #F8F7FC;
+  --bg-surface: #FFFFFF;
+  --bg-subtle: #F1EEFA;
+  --bg-selected: #ECE5FE;
+
+  --border-hairline: #E4DFF2;
+  --border-strong: #CFC6EA;
+
+  --brand-primary: #580CF1;
+  --brand-hover: #4107E3;
+  --brand-bright: #9B1BFB;
+  --brand-tint: #DDCDFB;
+  --brand-tint-mid: #CEBAFC;
+  --brand-gradient: linear-gradient(135deg, #9B1BFB 0%, #580CF1 55%, #4107E3 100%);
+
+  --text-primary: #14121F;
+  --text-secondary: #5B5675;
+  --text-muted: #8E88A8;
+
+  --status-success: #12B76A;
+  --status-success-bg: #ECFDF3;
+  --status-warning: #F59E0B;
+  --status-warning-bg: #FFFBEB;
+  --status-danger: #E11D48;
+  --status-danger-bg: #FFF1F2;
+  --status-info: #0EA5E9;
+  --status-info-bg: #F0F9FF;
+
+  --shadow-pebble: 0 10px 30px -10px rgba(88, 12, 241, 0.14);
+  --shadow-soft: 0 4px 16px -6px rgba(20, 18, 31, 0.08);
+  --shadow-fab: 0 12px 28px -8px rgba(88, 12, 241, 0.42);
+}
+
+@theme inline {
+  --color-canvas: var(--bg-canvas);
+  --color-surface: var(--bg-surface);
+  --color-subtle: var(--bg-subtle);
+  --color-selected: var(--bg-selected);
+  --color-hairline: var(--border-hairline);
+  --color-border-strong: var(--border-strong);
+
+  --color-brand: var(--brand-primary);
+  --color-brand-hover: var(--brand-hover);
+  --color-brand-bright: var(--brand-bright);
+  --color-brand-tint: var(--brand-tint);
+  --color-brand-tint-mid: var(--brand-tint-mid);
+
+  --color-ink: var(--text-primary);
+  --color-ink-secondary: var(--text-secondary);
+  --color-ink-muted: var(--text-muted);
+
+  --color-success: var(--status-success);
+  --color-warning: var(--status-warning);
+  --color-danger: var(--status-danger);
+  --color-info: var(--status-info);
+
+  --font-sans: var(--font-plus-jakarta-sans), system-ui, -apple-system, sans-serif;
+  --font-body: var(--font-inter), system-ui, -apple-system, sans-serif;
+  --font-mono: var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, monospace;
+}
+
+html {
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  color-scheme: light only;
+  scroll-behavior: smooth;
+  -webkit-tap-highlight-color: transparent;
+}
+
+body {
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family: var(--font-body);
+  overflow-x: hidden;
+  min-height: 100dvh;
+}
+
+h1, h2, h3, h4, h5, h6, .font-heading {
+  font-family: var(--font-sans);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.bg-brand-gradient {
+  background: var(--brand-gradient);
+}
+
+.shadow-pebble {
+  box-shadow: var(--shadow-pebble);
+}
+
+.shadow-soft {
+  box-shadow: var(--shadow-soft);
+}
+
+.shadow-fab {
+  box-shadow: var(--shadow-fab);
+}
+
+@keyframes otp-shake {
+  0%, 100% { transform: translateX(0); }
+  20%, 60% { transform: translateX(-6px); }
+  40%, 80% { transform: translateX(6px); }
+}
+
+.animate-otp-shake {
+  animation: otp-shake 0.35s ease-in-out;
+}
+
+/* Custom subtle scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #CFC6EA;
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #B5A8DE;
+}
+
+/* Utility to hide horizontal scrollbars on pill rows */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}

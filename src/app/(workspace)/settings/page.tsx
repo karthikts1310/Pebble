@@ -1,0 +1,559 @@
+"use client";
+
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useState, useSyncExternalStore } from "react";
+import {
+  Bell,
+  Check,
+  Database,
+  Globe,
+  Info,
+  LogOut,
+  RefreshCw,
+  Shield,
+  Sun,
+  Trash2,
+  User,
+} from "lucide-react";
+import { toast } from "sonner";
+import { PasswordField } from "@/components/auth/PasswordField";
+import { Button } from "@/components/ui/Button";
+import { clearUserLocalData } from "@/lib/db/dexie";
+import { createClient } from "@/lib/supabase/client";
+import { useWorkspaceStore } from "@/store/workspace";
+import {
+  checkPasswordRequirements,
+  cn,
+  COMMON_TIMEZONES,
+  formatDateByPref,
+  formatTimeByPref,
+  getInitials,
+} from "@/lib/utils";
+import type { DateFormatOption, TimeFormatOption } from "@/types/database";
+
+export default function SettingsPage() {
+  const router = useRouter();
+  const userId = useWorkspaceStore((s) => s.userId);
+  const userEmail = useWorkspaceStore((s) => s.userEmail);
+  const profile = useWorkspaceStore((s) => s.profile);
+  const notes = useWorkspaceStore((s) => s.notes);
+  const todos = useWorkspaceStore((s) => s.todos);
+  const alarms = useWorkspaceStore((s) => s.alarms);
+  const calendarEvents = useWorkspaceStore((s) => s.calendarEvents);
+  const syncStatus = useWorkspaceStore((s) => s.syncStatus);
+  const lastSyncedAt = useWorkspaceStore((s) => s.lastSyncedAt);
+  const pendingCount = useWorkspaceStore((s) => s.pendingCount);
+  const updateProfile = useWorkspaceStore((s) => s.updateProfile);
+  const syncNow = useWorkspaceStore((s) => s.syncNow);
+  const resetWorkspace = useWorkspaceStore((s) => s.resetWorkspace);
+
+  const [fullNameDraft, setFullNameDraft] = useState<string | null>(null);
+  const fullName = fullNameDraft ?? profile?.full_name ?? "";
+  const [savingName, setSavingName] = useState(false);
+
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [savingPassword, setSavingPassword] = useState(false);
+
+  const [pushOverride, setPushOverride] = useState<NotificationPermission | null>(null);
+  const detectedPushState = useSyncExternalStore<NotificationPermission | "unsupported">(
+    () => () => {},
+    () => ("Notification" in window ? Notification.permission : "unsupported"),
+    () => "default"
+  );
+  const pushState = pushOverride ?? detectedPushState;
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteConfirm, setDeleteConfirm] = useState("");
+  const [deleting, setDeleting] = useState(false);
+
+  const handleSaveName = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = fullName.trim();
+    if (clean.length < 2) {
+      toast.error("Full name must be at least 2 characters.");
+      return;
+    }
+    setSavingName(true);
+    try {
+      await updateProfile({ full_name: clean });
+      setFullNameDraft(null);
+      toast.success("Profile name updated");
+    } finally {
+      setSavingName(false);
+    }
+  };
+
+  const handlePasswordChange = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!checkPasswordRequirements(newPassword).valid) {
+      toast.error("Please meet all password requirements.");
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      toast.error("Passwords do not match.");
+      return;
+    }
+    setSavingPassword(true);
+    try {
+      const supabase = createClient();
+      const { error } = await supabase.auth.updateUser({ password: newPassword });
+      if (error) {
+        toast.error(error.message);
+        return;
+      }
+      setNewPassword("");
+      setConfirmPassword("");
+      toast.success("Password updated successfully");
+    } finally {
+      setSavingPassword(false);
+    }
+  };
+
+  const handleRequestNotification = async () => {
+    if (typeof window === "undefined" || !("Notification" in window)) {
+      toast.error("Notifications are not supported in this browser.");
+      return;
+    }
+    const perm = await Notification.requestPermission();
+    setPushOverride(perm);
+    if (perm === "granted") toast.success("Notifications enabled for Pebble.");
+    else if (perm === "denied") toast.error("Notifications are blocked in browser settings.");
+  };
+
+  const handleSignOut = async () => {
+    const supabase = createClient();
+    await supabase.auth.signOut();
+    if (userId) await clearUserLocalData(userId);
+    resetWorkspace();
+    router.replace("/");
+    router.refresh();
+  };
+
+  const handleDeleteAccount = async () => {
+    if (deleteConfirm !== "DELETE") return;
+    setDeleting(true);
+    try {
+      const res = await fetch("/api/account", { method: "DELETE" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast.error(
+          data.error ||
+            "Server-side account deletion is not configured yet. Set SUPABASE_SERVICE_ROLE_KEY in your environment."
+        );
+        return;
+      }
+      if (userId) await clearUserLocalData(userId);
+      resetWorkspace();
+      toast.success("Account deleted");
+      router.replace("/");
+      router.refresh();
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  const dateFormat = (profile?.date_format ?? "MMM D, YYYY") as DateFormatOption;
+  const timeFormat = (profile?.time_format ?? "12h") as TimeFormatOption;
+
+  const timezoneOptions = Array.from(
+    new Set([profile?.timezone || "UTC", ...COMMON_TIMEZONES])
+  );
+
+  return (
+    <div className="mx-auto max-w-3xl space-y-6">
+      <div>
+        <h2 className="font-heading text-[24px] font-bold tracking-[-0.02em] text-ink">
+          Profile &amp; Settings
+        </h2>
+        <p className="mt-1 text-[14px] text-ink-secondary">
+          Manage your account, regional preferences, notifications, and sync status.
+        </p>
+      </div>
+
+      {/* Account */}
+      <section className="rounded-[18px] border border-hairline bg-surface p-5 sm:p-6 space-y-5">
+        <div className="flex items-center gap-2.5">
+          <User className="h-4 w-4 text-brand" />
+          <h3 className="font-heading text-[16px] font-bold text-ink">Account</h3>
+        </div>
+
+        <div className="flex items-center gap-3.5 rounded-[14px] border border-hairline bg-canvas p-4">
+          <span className="inline-flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-brand-gradient font-heading text-[16px] font-bold text-white">
+            {getInitials(profile?.full_name, userEmail)}
+          </span>
+          <div className="min-w-0">
+            <p className="truncate font-heading text-[15px] font-bold text-ink">
+              {profile?.full_name || "Pebble User"}
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="truncate text-[13px] text-ink-secondary">{userEmail}</p>
+              <span className="inline-flex items-center gap-1 rounded-full bg-[#ECFDF3] px-2 py-0.5 text-[10.5px] font-semibold text-[#047857]">
+                <Check className="h-2.5 w-2.5 stroke-[3]" /> Verified
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <form onSubmit={handleSaveName} className="flex flex-col sm:flex-row sm:items-end gap-3">
+          <div className="flex-1 space-y-1.5">
+            <label htmlFor="settings-name" className="block font-heading text-[13px] font-semibold text-ink">
+              Full Name
+            </label>
+            <input
+              id="settings-name"
+              type="text"
+              value={fullName}
+              onChange={(e) => setFullNameDraft(e.target.value)}
+              className="h-10 w-full rounded-[10px] border border-hairline bg-surface px-3.5 text-[14px] text-ink focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/15"
+            />
+          </div>
+          <Button type="submit" loading={savingName}>
+            Save Name
+          </Button>
+        </form>
+
+        <div className="border-t border-hairline pt-5">
+          <h4 className="font-heading text-[14px] font-bold text-ink mb-3">Change Password</h4>
+          <form onSubmit={handlePasswordChange} className="space-y-3.5 max-w-md">
+            <PasswordField
+              id="settings-new-pw"
+              label="New Password"
+              value={newPassword}
+              onChange={setNewPassword}
+              autoComplete="new-password"
+              showRequirements
+            />
+            <PasswordField
+              id="settings-confirm-pw"
+              label="Confirm New Password"
+              value={confirmPassword}
+              onChange={setConfirmPassword}
+              autoComplete="new-password"
+            />
+            <Button type="submit" variant="secondary" loading={savingPassword}>
+              Update Password
+            </Button>
+          </form>
+        </div>
+      </section>
+
+      {/* Appearance */}
+      <section className="rounded-[18px] border border-hairline bg-surface p-5 sm:p-6 space-y-3">
+        <div className="flex items-center gap-2.5">
+          <Sun className="h-4 w-4 text-brand" />
+          <h3 className="font-heading text-[16px] font-bold text-ink">Appearance</h3>
+        </div>
+        <div className="flex items-center justify-between gap-4 rounded-[12px] border border-hairline bg-canvas p-4">
+          <div>
+            <p className="font-heading text-[14px] font-semibold text-ink">Light Theme (Fixed for v1)</p>
+            <p className="text-[13px] text-ink-secondary">
+              Pebble is crafted exclusively with a calm, high-contrast light palette.
+            </p>
+          </div>
+          <span className="shrink-0 rounded-full border border-brand-tint-mid bg-selected px-3 py-1 font-heading text-[12px] font-semibold text-brand">
+            Active
+          </span>
+        </div>
+      </section>
+
+      {/* Preferences */}
+      <section className="rounded-[18px] border border-hairline bg-surface p-5 sm:p-6 space-y-4">
+        <div className="flex items-center gap-2.5">
+          <Globe className="h-4 w-4 text-brand" />
+          <h3 className="font-heading text-[16px] font-bold text-ink">Preferences</h3>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div className="space-y-1.5">
+            <label htmlFor="pref-tz" className="block font-heading text-[13px] font-semibold text-ink">
+              Timezone
+            </label>
+            <select
+              id="pref-tz"
+              value={profile?.timezone || "UTC"}
+              onChange={(e) => {
+                void updateProfile({ timezone: e.target.value });
+                toast.success("Timezone updated");
+              }}
+              className="h-10 w-full rounded-[10px] border border-hairline bg-surface px-3 text-[13.5px] text-ink focus:border-brand focus:outline-none"
+            >
+              {timezoneOptions.map((tz) => (
+                <option key={tz} value={tz}>
+                  {tz}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="space-y-1.5">
+            <label htmlFor="pref-week" className="block font-heading text-[13px] font-semibold text-ink">
+              Start of Week
+            </label>
+            <select
+              id="pref-week"
+              value={profile?.week_start ?? 0}
+              onChange={(e) => {
+                void updateProfile({ week_start: Number(e.target.value) });
+                toast.success("Start of week updated");
+              }}
+              className="h-10 w-full rounded-[10px] border border-hairline bg-surface px-3 text-[13.5px] text-ink focus:border-brand focus:outline-none"
+            >
+              <option value={0}>Sunday</option>
+              <option value={1}>Monday</option>
+            </select>
+          </div>
+
+          <div className="space-y-1.5">
+            <label htmlFor="pref-date" className="block font-heading text-[13px] font-semibold text-ink">
+              Date Format
+            </label>
+            <select
+              id="pref-date"
+              value={dateFormat}
+              onChange={(e) => {
+                void updateProfile({ date_format: e.target.value as DateFormatOption });
+                toast.success("Date format updated");
+              }}
+              className="h-10 w-full rounded-[10px] border border-hairline bg-surface px-3 text-[13.5px] text-ink focus:border-brand focus:outline-none"
+            >
+              <option value="MMM D, YYYY">Dec 21, 2026 (MMM D, YYYY)</option>
+              <option value="DD/MM/YYYY">21/12/2026 (DD/MM/YYYY)</option>
+              <option value="MM/DD/YYYY">12/21/2026 (MM/DD/YYYY)</option>
+              <option value="YYYY-MM-DD">2026-12-21 (YYYY-MM-DD)</option>
+            </select>
+          </div>
+
+          <div className="space-y-1.5">
+            <label htmlFor="pref-time" className="block font-heading text-[13px] font-semibold text-ink">
+              Time Format
+            </label>
+            <select
+              id="pref-time"
+              value={timeFormat}
+              onChange={(e) => {
+                void updateProfile({ time_format: e.target.value as TimeFormatOption });
+                toast.success("Time format updated");
+              }}
+              className="h-10 w-full rounded-[10px] border border-hairline bg-surface px-3 text-[13.5px] text-ink focus:border-brand focus:outline-none"
+            >
+              <option value="12h">12-hour (09:00 AM)</option>
+              <option value="24h">24-hour (09:00)</option>
+            </select>
+          </div>
+        </div>
+      </section>
+
+      {/* Notifications */}
+      <section className="rounded-[18px] border border-hairline bg-surface p-5 sm:p-6 space-y-4">
+        <div className="flex items-center gap-2.5">
+          <Bell className="h-4 w-4 text-brand" />
+          <h3 className="font-heading text-[16px] font-bold text-ink">Notifications</h3>
+        </div>
+
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-[12px] border border-hairline bg-canvas p-4">
+          <div>
+            <p className="font-heading text-[14px] font-semibold text-ink">
+              Browser Push Permission
+            </p>
+            <p className="text-[12.5px] text-ink-secondary">
+              Status:{" "}
+              <span className="font-semibold text-ink capitalize">
+                {pushState === "unsupported" ? "Not supported" : pushState}
+              </span>
+            </p>
+          </div>
+          {pushState === "default" && (
+            <Button size="sm" variant="soft" onClick={() => void handleRequestNotification()}>
+              Enable Notifications
+            </Button>
+          )}
+        </div>
+
+        <div className="space-y-3">
+          {[
+            {
+              key: "sound_enabled" as const,
+              title: "Sound effects & alarm chime",
+              desc: "Play gentle chimes when reminders trigger while Pebble is open.",
+              val: profile?.sound_enabled ?? true,
+            },
+            {
+              key: "vibration_enabled" as const,
+              title: "Vibration (Mobile)",
+              desc: "Use subtle device vibration on Android for alarms and reminders.",
+              val: profile?.vibration_enabled ?? true,
+            },
+          ].map((item) => (
+            <div key={item.key} className="flex items-center justify-between gap-4">
+              <div>
+                <p className="text-[14px] font-medium text-ink">{item.title}</p>
+                <p className="text-[12.5px] text-ink-muted">{item.desc}</p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={item.val}
+                onClick={() => void updateProfile({ [item.key]: !item.val })}
+                className={cn(
+                  "relative inline-flex h-6 w-11 shrink-0 rounded-full transition-colors cursor-pointer",
+                  item.val ? "bg-brand" : "bg-[#D9D4E8]"
+                )}
+              >
+                <span
+                  className={cn(
+                    "inline-block h-5 w-5 transform rounded-full bg-white shadow-xs transition-transform mt-0.5",
+                    item.val ? "translate-x-[22px]" : "translate-x-0.5"
+                  )}
+                />
+              </button>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {/* Data & Sync */}
+      <section className="rounded-[18px] border border-hairline bg-surface p-5 sm:p-6 space-y-4">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5">
+            <Database className="h-4 w-4 text-brand" />
+            <h3 className="font-heading text-[16px] font-bold text-ink">Data &amp; Sync</h3>
+          </div>
+          <Button
+            size="sm"
+            variant="secondary"
+            loading={syncStatus === "syncing"}
+            onClick={() => void syncNow().then(() => toast.success("Sync complete"))}
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+            Sync Now
+          </Button>
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          {[
+            { label: "Notes", value: notes.length },
+            { label: "To-Dos", value: todos.length },
+            { label: "Events", value: calendarEvents.length },
+            { label: "Reminders", value: alarms.length },
+          ].map((c) => (
+            <div key={c.label} className="rounded-[12px] border border-hairline bg-canvas p-3">
+              <p className="text-[11.5px] text-ink-muted">{c.label}</p>
+              <p className="mt-0.5 font-heading text-[20px] font-bold text-ink tabular-nums">
+                {c.value}
+              </p>
+            </div>
+          ))}
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[13px] text-ink-secondary">
+          <span>
+            Status: <strong className="capitalize text-ink">{syncStatus}</strong>
+            {pendingCount > 0 ? ` (${pendingCount} queued)` : ""}
+          </span>
+          <span className="tabular-nums">
+            Last synced:{" "}
+            {lastSyncedAt
+              ? `${formatDateByPref(lastSyncedAt, dateFormat, profile?.timezone)} · ${formatTimeByPref(lastSyncedAt, timeFormat, profile?.timezone)}`
+              : "Not synced yet"}
+          </span>
+        </div>
+      </section>
+
+      {/* Application */}
+      <section className="rounded-[18px] border border-hairline bg-surface p-5 sm:p-6 space-y-3">
+        <div className="flex items-center gap-2.5">
+          <Info className="h-4 w-4 text-brand" />
+          <h3 className="font-heading text-[16px] font-bold text-ink">Application</h3>
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-3 text-[13.5px]">
+          <span className="text-ink-secondary">Pebble by TrexaSoft · Version 1.0.0</span>
+          <div className="flex items-center gap-4">
+            <Link href="/privacy" className="font-medium text-brand hover:underline">
+              Privacy Policy
+            </Link>
+            <Link href="/terms" className="font-medium text-brand hover:underline">
+              Terms of Service
+            </Link>
+          </div>
+        </div>
+      </section>
+
+      {/* Account Management */}
+      <section className="rounded-[18px] border border-[#FECDD3] bg-surface p-5 sm:p-6 space-y-4">
+        <div className="flex items-center gap-2.5">
+          <Shield className="h-4 w-4 text-[#E11D48]" />
+          <h3 className="font-heading text-[16px] font-bold text-ink">Account Management</h3>
+        </div>
+
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <p className="text-[14px] font-medium text-ink">Sign out of Pebble</p>
+            <p className="text-[12.5px] text-ink-muted">
+              Clears your local cache on this device and ends your session.
+            </p>
+          </div>
+          <Button variant="secondary" size="sm" onClick={() => void handleSignOut()}>
+            <LogOut className="h-4 w-4" />
+            Sign Out
+          </Button>
+        </div>
+
+        <div className="border-t border-hairline pt-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <p className="text-[14px] font-medium text-[#BE123C]">Delete Account</p>
+            <p className="text-[12.5px] text-ink-muted">
+              Permanently remove your account and all synced data.
+            </p>
+          </div>
+          <Button variant="danger" size="sm" onClick={() => setDeleteOpen(true)}>
+            <Trash2 className="h-4 w-4" />
+            Delete Account
+          </Button>
+        </div>
+      </section>
+
+      {/* Delete Confirmation Modal */}
+      {deleteOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#14121F]/35 backdrop-blur-[2px] p-4"
+          onClick={() => setDeleteOpen(false)}
+          role="dialog"
+          aria-modal="true"
+        >
+          <div
+            className="w-full max-w-[420px] rounded-[18px] border border-hairline bg-surface p-6 shadow-pebble space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h4 className="font-heading text-[18px] font-bold text-ink">Delete your account?</h4>
+            <p className="text-[13.5px] leading-relaxed text-ink-secondary">
+              This action permanently deletes your Pebble account and cannot be undone. Type{" "}
+              <strong className="font-mono text-ink">DELETE</strong> below to confirm.
+            </p>
+            <input
+              type="text"
+              value={deleteConfirm}
+              onChange={(e) => setDeleteConfirm(e.target.value)}
+              placeholder="DELETE"
+              className="h-10 w-full rounded-[10px] border border-hairline bg-canvas px-3 font-mono text-[14px] text-ink focus:border-[#E11D48] focus:outline-none"
+            />
+            <div className="flex items-center justify-end gap-2">
+              <Button variant="secondary" size="sm" onClick={() => setDeleteOpen(false)}>
+                Cancel
+              </Button>
+              <Button
+                variant="danger"
+                size="sm"
+                loading={deleting}
+                disabled={deleteConfirm !== "DELETE"}
+                onClick={() => void handleDeleteAccount()}
+              >
+                Permanently Delete
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

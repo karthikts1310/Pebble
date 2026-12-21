@@ -1,0 +1,368 @@
+export type Json =
+  | string
+  | number
+  | boolean
+  | null
+  | { [key: string]: Json | undefined }
+  | Json[];
+
+export type Database = {
+  __InternalSupabase: {
+    PostgrestVersion: "17.2";
+  };
+  public: {
+    Tables: {
+      alarms: {
+        Row: {
+          created_at: string;
+          deleted_at: string | null;
+          id: string;
+          is_active: boolean;
+          last_triggered_at: string | null;
+          next_trigger_at: string | null;
+          rrule: string | null;
+          snooze_minutes: number;
+          sound_preset: string;
+          time_of_day: string;
+          timezone: string;
+          title: string;
+          updated_at: string;
+          user_id: string;
+        };
+        Insert: {
+          created_at?: string;
+          deleted_at?: string | null;
+          id?: string;
+          is_active?: boolean;
+          last_triggered_at?: string | null;
+          next_trigger_at?: string | null;
+          rrule?: string | null;
+          snooze_minutes?: number;
+          sound_preset?: string;
+          time_of_day: string;
+          timezone?: string;
+          title: string;
+          updated_at?: string;
+          user_id: string;
+        };
+        Update: {
+          created_at?: string;
+          deleted_at?: string | null;
+          id?: string;
+          is_active?: boolean;
+          last_triggered_at?: string | null;
+          next_trigger_at?: string | null;
+          rrule?: string | null;
+          snooze_minutes?: number;
+          sound_preset?: string;
+          time_of_day?: string;
+          timezone?: string;
+          title?: string;
+          updated_at?: string;
+          user_id?: string;
+        };
+        Relationships: [];
+      };
+      calendar_events: {
+        Row: {
+          all_day: boolean;
+          color: string;
+          created_at: string;
+          deleted_at: string | null;
+          description: string;
+          end_at: string | null;
+          id: string;
+          start_at: string;
+          title: string;
+          updated_at: string;
+          user_id: string;
+        };
+        Insert: {
+          all_day?: boolean;
+          color?: string;
+          created_at?: string;
+          deleted_at?: string | null;
+          description?: string;
+          end_at?: string | null;
+          id?: string;
+          start_at: string;
+          title: string;
+          updated_at?: string;
+          user_id: string;
+        };
+        Update: {
+          all_day?: boolean;
+          color?: string;
+          created_at?: string;
+          deleted_at?: string | null;
+          description?: string;
+          end_at?: string | null;
+          id?: string;
+          start_at?: string;
+          title?: string;
+          updated_at?: string;
+          user_id?: string;
+        };
+        Relationships: [];
+      };
+      note_pages: {
+        Row: {
+          content_json: NonNullable<Json>;
+          content_text: string;
+          created_at: string;
+          deleted_at: string | null;
+          id: string;
+          note_id: string;
+          sort_order: number;
+          title: string;
+          updated_at: string;
+          user_id: string;
+        };
+        Insert: {
+          content_json?: NonNullable<Json>;
+          content_text?: string;
+          created_at?: string;
+          deleted_at?: string | null;
+          id?: string;
+          note_id: string;
+          sort_order?: number;
+          title?: string;
+          updated_at?: string;
+          user_id: string;
+        };
+        Update: {
+          content_json?: NonNullable<Json>;
+          content_text?: string;
+          created_at?: string;
+          deleted_at?: string | null;
+          id?: string;
+          note_id?: string;
+          sort_order?: number;
+          title?: string;
+          updated_at?: string;
+          user_id?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: "note_pages_note_id_fkey";
+            columns: ["note_id"];
+            isOneToOne: false;
+            referencedRelation: "notes";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
+      notes: {
+        Row: {
+          color: string;
+          created_at: string;
+          deleted_at: string | null;
+          icon: string | null;
+          id: string;
+          is_pinned: boolean;
+          sort_order: number;
+          title: string;
+          updated_at: string;
+          user_id: string;
+        };
+        Insert: {
+          color?: string;
+          created_at?: string;
+          deleted_at?: string | null;
+          icon?: string | null;
+          id?: string;
+          is_pinned?: boolean;
+          sort_order?: number;
+          title?: string;
+          updated_at?: string;
+          user_id: string;
+        };
+        Update: {
+          color?: string;
+          created_at?: string;
+          deleted_at?: string | null;
+          icon?: string | null;
+          id?: string;
+          is_pinned?: boolean;
+          sort_order?: number;
+          title?: string;
+          updated_at?: string;
+          user_id?: string;
+        };
+        Relationships: [];
+      };
+      profiles: {
+        Row: {
+          created_at: string;
+          date_format: string;
+          full_name: string;
+          id: string;
+          sound_enabled: boolean;
+          time_format: string;
+          timezone: string;
+          updated_at: string;
+          vibration_enabled: boolean;
+          week_start: number;
+          welcome_dismissed: boolean;
+        };
+        Insert: {
+          created_at?: string;
+          date_format?: string;
+          full_name?: string;
+          id: string;
+          sound_enabled?: boolean;
+          time_format?: string;
+          timezone?: string;
+          updated_at?: string;
+          vibration_enabled?: boolean;
+          week_start?: number;
+          welcome_dismissed?: boolean;
+        };
+        Update: {
+          created_at?: string;
+          date_format?: string;
+          full_name?: string;
+          id?: string;
+          sound_enabled?: boolean;
+          time_format?: string;
+          timezone?: string;
+          updated_at?: string;
+          vibration_enabled?: boolean;
+          week_start?: number;
+          welcome_dismissed?: boolean;
+        };
+        Relationships: [];
+      };
+      push_subscriptions: {
+        Row: {
+          auth: string;
+          created_at: string;
+          device_label: string;
+          endpoint: string;
+          id: string;
+          p256dh: string;
+          user_id: string;
+        };
+        Insert: {
+          auth: string;
+          created_at?: string;
+          device_label?: string;
+          endpoint: string;
+          id?: string;
+          p256dh: string;
+          user_id: string;
+        };
+        Update: {
+          auth?: string;
+          created_at?: string;
+          device_label?: string;
+          endpoint?: string;
+          id?: string;
+          p256dh?: string;
+          user_id?: string;
+        };
+        Relationships: [];
+      };
+      todos: {
+        Row: {
+          completed_at: string | null;
+          created_at: string;
+          deleted_at: string | null;
+          details: string;
+          due_at: string | null;
+          has_time: boolean;
+          id: string;
+          is_completed: boolean;
+          next_notify_at: string | null;
+          note_page_id: string | null;
+          notified_at: string | null;
+          priority: number;
+          reminder_offset_mins: number;
+          reminder_type: string;
+          title: string;
+          updated_at: string;
+          user_id: string;
+        };
+        Insert: {
+          completed_at?: string | null;
+          created_at?: string;
+          deleted_at?: string | null;
+          details?: string;
+          due_at?: string | null;
+          has_time?: boolean;
+          id?: string;
+          is_completed?: boolean;
+          next_notify_at?: string | null;
+          note_page_id?: string | null;
+          notified_at?: string | null;
+          priority?: number;
+          reminder_offset_mins?: number;
+          reminder_type?: string;
+          title: string;
+          updated_at?: string;
+          user_id: string;
+        };
+        Update: {
+          completed_at?: string | null;
+          created_at?: string;
+          deleted_at?: string | null;
+          details?: string;
+          due_at?: string | null;
+          has_time?: boolean;
+          id?: string;
+          is_completed?: boolean;
+          next_notify_at?: string | null;
+          note_page_id?: string | null;
+          notified_at?: string | null;
+          priority?: number;
+          reminder_offset_mins?: number;
+          reminder_type?: string;
+          title?: string;
+          updated_at?: string;
+          user_id?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: "todos_note_page_id_fkey";
+            columns: ["note_page_id"];
+            isOneToOne: false;
+            referencedRelation: "note_pages";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
+    };
+    Views: {
+      [_ in never]: never;
+    };
+    Functions: {
+      [_ in never]: never;
+    };
+    Enums: {
+      [_ in never]: never;
+    };
+    CompositeTypes: {
+      [_ in never]: never;
+    };
+  };
+};
+
+export type Tables<T extends keyof Database["public"]["Tables"]> =
+  Database["public"]["Tables"][T]["Row"];
+export type TableInsert<T extends keyof Database["public"]["Tables"]> =
+  Database["public"]["Tables"][T]["Insert"];
+export type TableUpdate<T extends keyof Database["public"]["Tables"]> =
+  Database["public"]["Tables"][T]["Update"];
+
+export type Profile = Tables<"profiles">;
+export type Note = Tables<"notes">;
+export type NotePage = Tables<"note_pages">;
+export type Todo = Tables<"todos">;
+export type Alarm = Tables<"alarms">;
+export type CalendarEvent = Tables<"calendar_events">;
+export type PushSubscriptionRow = Tables<"push_subscriptions">;
+
+export type DateFormatOption = "MMM D, YYYY" | "DD/MM/YYYY" | "MM/DD/YYYY" | "YYYY-MM-DD";
+export type TimeFormatOption = "12h" | "24h";
+export type ReminderType = "none" | "push" | "alarm";
+export type SoundPreset = "chime" | "pulse" | "bell" | "vibrate";
