@@ -50,7 +50,7 @@ const FEATURES = [
 const DIFFERENTIATORS = [
   {
     title: "Instant note-taking",
-    description: "Local-first speed means your notes open and save as fast as you type.",
+    description: "Opens instantaneously and keeps every thought safe as you write.",
     icon: Zap,
   },
   {
@@ -108,7 +108,7 @@ export default function LandingPage() {
                 </Link>
               </div>
               <p className="mt-4 text-[13px] text-ink-muted">
-                Instant local-first workspace · Light &amp; distraction-free · Web &amp; Android PWA
+                Instant &amp; peaceful workspace · Light &amp; distraction-free · Web &amp; Android PWA
               </p>
             </div>
 

@@ -69,7 +69,6 @@ export function WorkspaceShell({
   const setSearchOpen = useWorkspaceStore((s) => s.setSearchOpen);
   const openQuickCapture = useWorkspaceStore((s) => s.openQuickCapture);
   const setHelpOpen = useWorkspaceStore((s) => s.setHelpOpen);
-  const createNote = useWorkspaceStore((s) => s.createNote);
 
   const [notesExpanded, setNotesExpanded] = useState(true);
   const [quickMenuOpen, setQuickMenuOpen] = useState(false);
@@ -93,8 +92,15 @@ export function WorkspaceShell({
     }
   }, []);
 
-  // Online/offline listeners + Ctrl/Cmd + K global search
+  // Auto-sync once every 1 minute when online, plus immediate sync on reconnect & Ctrl/Cmd+K search
   useEffect(() => {
+    const AUTO_SYNC_INTERVAL_MS = 60_000;
+    const interval = setInterval(() => {
+      if (navigator.onLine) {
+        void syncNow();
+      }
+    }, AUTO_SYNC_INTERVAL_MS);
+
     const onOnline = () => void syncNow();
     const onOffline = () => useWorkspaceStore.setState({ syncStatus: "offline" });
     const onKeyDown = (e: KeyboardEvent) => {
@@ -107,6 +113,7 @@ export function WorkspaceShell({
     window.addEventListener("offline", onOffline);
     window.addEventListener("keydown", onKeyDown);
     return () => {
+      clearInterval(interval);
       window.removeEventListener("online", onOnline);
       window.removeEventListener("offline", onOffline);
       window.removeEventListener("keydown", onKeyDown);
@@ -138,8 +145,9 @@ export function WorkspaceShell({
     if (pathname === "/notes") return "Notes";
     if (pathname.startsWith("/notes/")) {
       const id = pathname.split("/")[2];
+      if (id === "new") return "New Note";
       const match = notes.find((n) => n.id === id);
-      return match ? `Notes / ${match.title}` : "Notes";
+      return match ? `Notes / ${match.title.trim() || "Untitled"}` : "Notes";
     }
     if (pathname === "/todos") return "To-Do";
     if (pathname === "/calendar") return "Calendar";
@@ -158,9 +166,8 @@ export function WorkspaceShell({
   };
 
   const handleQuickCreateNote = () => {
-    const { note } = createNote({ title: "Untitled Note" });
     setMobileSidebarOpen(false);
-    router.push(`/notes/${note.id}`);
+    router.push("/notes/new");
   };
 
   const renderSidebarContent = (collapsed: boolean, onNavigate?: () => void) => (
@@ -282,7 +289,7 @@ export function WorkspaceShell({
                         )}
                       >
                         <Pin className="h-3 w-3 shrink-0 text-brand" />
-                        <span className="truncate">{note.title}</span>
+                        <span className="truncate">{note.title.trim() || "Untitled"}</span>
                       </Link>
                     ))}
                   </div>
@@ -318,7 +325,7 @@ export function WorkspaceShell({
                           className="h-2 w-2 shrink-0 rounded-full"
                           style={{ backgroundColor: note.color || "#580CF1" }}
                         />
-                        <span className="truncate">{note.title}</span>
+                        <span className="truncate">{note.title.trim() || "Untitled"}</span>
                       </Link>
                     ))
                   )}

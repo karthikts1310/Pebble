@@ -32,10 +32,7 @@ export function QuickCaptureBar() {
     if (!clean) {
       setSelectedMode(mode);
       if (mode === "note") {
-        const { note } = createNote({ title: "Untitled Note" });
-        toast.success("New note created", {
-          action: { label: "Open", onClick: () => router.push(`/notes/${note.id}`) },
-        });
+        router.push("/notes/new");
       }
       return;
     }

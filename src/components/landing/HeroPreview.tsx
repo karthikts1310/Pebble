@@ -129,7 +129,7 @@ export function HeroPreview() {
 
             <div className="mt-4 flex items-center gap-1.5 rounded-[9px] bg-canvas px-2.5 py-1.5 text-[11px] font-medium text-ink-secondary">
               <span className="h-1.5 w-1.5 rounded-full bg-brand" />
-              Instant local save
+              Synced across devices
             </div>
           </div>
 

@@ -140,7 +140,7 @@ export default function CalendarPage() {
       </div>
 
       <p className="text-[12.5px] text-ink-muted">
-        Interactive Date Click Modal and full event editor arrive next in Phase B.
+        Click &ldquo;New Event&rdquo; to add upcoming plans to your month.
       </p>
     </div>
   );

@@ -7,6 +7,7 @@ import { generateId, getBrowserTimezone, NOTE_COLORS } from "@/lib/utils";
 import type {
   Alarm,
   CalendarEvent,
+  Json,
   Note,
   NotePage,
   Profile,
@@ -22,7 +23,10 @@ interface CreateNoteInput {
   title: string;
   color?: string;
   icon?: string | null;
+  isPinned?: boolean;
+  pageTitle?: string;
   bodyText?: string;
+  contentJson?: NonNullable<Json>;
 }
 
 interface CreateTodoInput {
@@ -87,6 +91,7 @@ interface WorkspaceState {
 
   hydrate: (userId: string, email: string | null, fallbackFullName?: string) => Promise<void>;
   syncNow: () => Promise<void>;
+  flushSyncNow: () => Promise<void>;
   resetWorkspace: () => void;
 
   updateProfile: (patch: Partial<Omit<Profile, "id" | "created_at">>) => Promise<void>;
@@ -96,8 +101,10 @@ interface WorkspaceState {
   togglePinNote: (id: string) => void;
   deleteNote: (id: string) => void;
   createNotePage: (noteId: string, title?: string) => NotePage | null;
-  updateNotePage: (pageId: string, patch: Partial<Pick<NotePage, "title" | "content_text" | "content_json">>) => void;
+  updateNotePage: (pageId: string, patch: Partial<Pick<NotePage, "title" | "content_text" | "content_json" | "sort_order">>) => void;
+  reorderNotePages: (noteId: string, orderedPageIds: string[]) => void;
   deleteNotePage: (pageId: string) => void;
+  duplicateNotePage: (pageId: string) => NotePage | null;
 
   createTodo: (input: CreateTodoInput) => Todo | null;
   updateTodo: (id: string, patch: Partial<Omit<Todo, "id" | "user_id" | "created_at">>) => void;
@@ -116,11 +123,18 @@ interface WorkspaceState {
 
 let syncTimer: ReturnType<typeof setTimeout> | null = null;
 
-function scheduleSync(get: () => WorkspaceState) {
+// Regular edits persist locally right away and sync automatically every 1 minute
+// (driven by the WorkspaceShell interval). Manual Save / Sync Now calls flushSyncNow().
+function scheduleSync(_get: () => WorkspaceState) {
+  void _get;
+}
+
+function scheduleFollowUpSync(get: () => WorkspaceState, delayMs = 800) {
   if (syncTimer) clearTimeout(syncTimer);
   syncTimer = setTimeout(() => {
+    syncTimer = null;
     void get().syncNow();
-  }, 450);
+  }, delayMs);
 }
 
 function defaultProfile(userId: string, fallbackName = ""): Profile {
@@ -254,29 +268,90 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     const result = await runSyncCycle(userId);
 
     const db = getLocalDb();
-    const [profileRow, notes, notePages, todos, alarms, calendarEvents] = await Promise.all([
-      db.profiles.get(userId),
-      db.notes.where("user_id").equals(userId).toArray(),
-      db.note_pages.where("user_id").equals(userId).toArray(),
-      db.todos.where("user_id").equals(userId).toArray(),
-      db.alarms.where("user_id").equals(userId).toArray(),
-      db.calendar_events.where("user_id").equals(userId).toArray(),
-    ]);
+    const [profileRow, notes, notePages, todos, alarms, calendarEvents, pendingQueue] =
+      await Promise.all([
+        db.profiles.get(userId),
+        db.notes.where("user_id").equals(userId).toArray(),
+        db.note_pages.where("user_id").equals(userId).toArray(),
+        db.todos.where("user_id").equals(userId).toArray(),
+        db.alarms.where("user_id").equals(userId).toArray(),
+        db.calendar_events.where("user_id").equals(userId).toArray(),
+        db.sync_queue.where("user_id").equals(userId).toArray(),
+      ]);
 
-    set((state) => ({
-      profile: profileRow ?? state.profile,
-      notes: filterActive(notes).sort((a, b) => b.updated_at.localeCompare(a.updated_at)),
-      notePages: filterActive(notePages).sort((a, b) => a.sort_order - b.sort_order),
-      todos: filterActive(todos).sort((a, b) => b.updated_at.localeCompare(a.updated_at)),
-      alarms: filterActive(alarms).sort((a, b) => a.time_of_day.localeCompare(b.time_of_day)),
-      calendarEvents: filterActive(calendarEvents).sort((a, b) =>
-        a.start_at.localeCompare(b.start_at)
+    const pendingKeys = new Set(pendingQueue.map((q) => q.id));
+
+    // Merge remote/Dexie records without clobbering any in-memory row that was edited mid-sync
+    const state = get();
+    const mergeSlice = <T extends { id: string; updated_at: string; deleted_at: string | null }>(
+      table: string,
+      localList: T[],
+      dbList: T[]
+    ): T[] => {
+      const dbMap = new Map(dbList.map((r) => [r.id, r]));
+      const merged: T[] = [];
+      const seen = new Set<string>();
+      for (const loc of localList) {
+        seen.add(loc.id);
+        const fromDb = dbMap.get(loc.id);
+        if (!fromDb) {
+          merged.push(loc);
+        } else if (pendingKeys.has(`${table}:${loc.id}`) || loc.updated_at > fromDb.updated_at) {
+          merged.push(loc);
+        } else if (!fromDb.deleted_at) {
+          merged.push(fromDb);
+        }
+      }
+      for (const row of dbList) {
+        if (!seen.has(row.id) && !row.deleted_at) {
+          merged.push(row);
+        }
+      }
+      return merged;
+    };
+
+    const nextProfile =
+      profileRow &&
+      !pendingKeys.has(`profiles:${userId}`) &&
+      (!state.profile || profileRow.updated_at >= state.profile.updated_at)
+        ? profileRow
+        : state.profile;
+
+    set({
+      profile: nextProfile,
+      notes: mergeSlice("notes", state.notes, notes).sort((a, b) =>
+        b.updated_at.localeCompare(a.updated_at)
+      ),
+      notePages: mergeSlice("note_pages", state.notePages, notePages).sort(
+        (a, b) => a.sort_order - b.sort_order
+      ),
+      todos: mergeSlice("todos", state.todos, todos).sort((a, b) =>
+        b.updated_at.localeCompare(a.updated_at)
+      ),
+      alarms: mergeSlice("alarms", state.alarms, alarms).sort((a, b) =>
+        a.time_of_day.localeCompare(b.time_of_day)
+      ),
+      calendarEvents: mergeSlice("calendar_events", state.calendarEvents, calendarEvents).sort(
+        (a, b) => a.start_at.localeCompare(b.start_at)
       ),
       syncStatus: result.status,
       lastSyncedAt: result.lastSyncedAt,
-      pendingCount: result.pendingCount,
+      pendingCount: pendingQueue.length,
       syncError: result.error ?? null,
-    }));
+    });
+
+    // If newer edits arrived while this sync was in flight, schedule one quick follow-up push
+    if (pendingQueue.length > 0 && result.status === "synced" && navigator.onLine) {
+      scheduleFollowUpSync(get, 800);
+    }
+  },
+
+  flushSyncNow: async () => {
+    if (syncTimer) {
+      clearTimeout(syncTimer);
+      syncTimer = null;
+    }
+    await get().syncNow();
   },
 
   resetWorkspace: () => {
@@ -319,7 +394,15 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     scheduleSync(get);
   },
 
-  createNote: ({ title, color, icon = null, bodyText = "" }) => {
+  createNote: ({
+    title,
+    color,
+    icon = null,
+    isPinned = false,
+    pageTitle = "",
+    bodyText = "",
+    contentJson = {},
+  }) => {
     const userId = get().userId!;
     const now = new Date().toISOString();
     const noteId = generateId();
@@ -327,10 +410,10 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     const note: Note = {
       id: noteId,
       user_id: userId,
-      title: title.trim() || "Untitled Note",
+      title: title.trim(),
       icon,
       color: color || NOTE_COLORS[get().notes.length % NOTE_COLORS.length],
-      is_pinned: false,
+      is_pinned: isPinned,
       sort_order: 0,
       deleted_at: null,
       created_at: now,
@@ -340,8 +423,8 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       id: pageId,
       note_id: noteId,
       user_id: userId,
-      title: "Overview",
-      content_json: {},
+      title: pageTitle.trim(),
+      content_json: contentJson,
       content_text: bodyText,
       sort_order: 0,
       deleted_at: null,
@@ -405,7 +488,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     scheduleSync(get);
   },
 
-  createNotePage: (noteId, title = "New Page") => {
+  createNotePage: (noteId, title = "") => {
     const userId = get().userId;
     if (!userId) return null;
     const now = new Date().toISOString();
@@ -414,7 +497,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       id: generateId(),
       note_id: noteId,
       user_id: userId,
-      title: title.trim() || `Page ${siblingCount + 1}`,
+      title: title.trim(),
       content_json: {},
       content_text: "",
       sort_order: siblingCount,
@@ -450,6 +533,64 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     void db.note_pages.put(updated);
     void enqueueUpsert(userId, "note_pages", pageId, updated as unknown as Record<string, unknown>, now);
     scheduleSync(get);
+  },
+
+  reorderNotePages: (noteId, orderedPageIds) => {
+    const userId = get().userId;
+    if (!userId) return;
+    const now = new Date().toISOString();
+    const orderMap = new Map<string, number>();
+    orderedPageIds.forEach((id, idx) => orderMap.set(id, idx));
+
+    const changed: NotePage[] = [];
+    set((state) => {
+      const nextPages = state.notePages.map((p) => {
+        if (p.note_id !== noteId) return p;
+        const nextOrder = orderMap.get(p.id);
+        if (nextOrder === undefined || nextOrder === p.sort_order) return p;
+        const updated = { ...p, sort_order: nextOrder, updated_at: now };
+        changed.push(updated);
+        return updated;
+      });
+      return {
+        notePages: nextPages.sort((a, b) => a.sort_order - b.sort_order),
+        pendingCount: state.pendingCount + changed.length,
+      };
+    });
+
+    if (changed.length === 0) return;
+    const db = getLocalDb();
+    void db.note_pages.bulkPut(changed);
+    for (const page of changed) {
+      void enqueueUpsert(userId, "note_pages", page.id, page as unknown as Record<string, unknown>, now);
+    }
+    scheduleSync(get);
+  },
+
+  duplicateNotePage: (pageId) => {
+    const userId = get().userId;
+    const existing = get().notePages.find((p) => p.id === pageId);
+    if (!userId || !existing) return null;
+    const now = new Date().toISOString();
+    const siblingCount = get().notePages.filter((p) => p.note_id === existing.note_id).length;
+    const copy: NotePage = {
+      ...existing,
+      id: generateId(),
+      title: `${existing.title} (Copy)`,
+      sort_order: siblingCount,
+      deleted_at: null,
+      created_at: now,
+      updated_at: now,
+    };
+    set((state) => ({
+      notePages: [...state.notePages, copy],
+      pendingCount: state.pendingCount + 1,
+    }));
+    const db = getLocalDb();
+    void db.note_pages.put(copy);
+    void enqueueUpsert(userId, "note_pages", copy.id, copy as unknown as Record<string, unknown>, now);
+    get().updateNote(existing.note_id, {});
+    return copy;
   },
 
   deleteNotePage: (pageId) => {

@@ -39,7 +39,7 @@ export function HelpModal() {
         </div>
 
         <p className="text-[14px] leading-relaxed text-ink-secondary">
-          Pebble is a fast, local-first personal workspace built for calm everyday productivity across notes, tasks, calendar events, and reminders.
+          Pebble is a calm, fast personal workspace designed to bring your notes, tasks, calendar events, and reminders together effortlessly.
         </p>
 
         <div className="rounded-[12px] border border-hairline bg-canvas p-4 space-y-2.5">

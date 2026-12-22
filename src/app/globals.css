@@ -141,3 +141,202 @@ h1, h2, h3, h4, h5, h6, .font-heading {
   -ms-overflow-style: none;
   scrollbar-width: none;
 }
+
+/* Pebble Tiptap Rich Editor Typography (Tactile Violet & Paper) */
+.pebble-editor .ProseMirror {
+  outline: none;
+  min-height: 360px;
+  font-family: var(--font-inter), system-ui, -apple-system, sans-serif;
+  font-size: 15.5px;
+  line-height: 1.72;
+  color: var(--text-primary);
+  caret-color: var(--brand-primary);
+}
+
+.pebble-editor .ProseMirror > * + * {
+  margin-top: 0.65em;
+}
+
+.pebble-editor .ProseMirror h1 {
+  font-family: var(--font-plus-jakarta-sans), system-ui, sans-serif;
+  font-size: 1.75em;
+  font-weight: 800;
+  line-height: 1.24;
+  letter-spacing: -0.025em;
+  color: var(--text-primary);
+  margin-top: 1.2em;
+  margin-bottom: 0.35em;
+}
+
+.pebble-editor .ProseMirror h2 {
+  font-family: var(--font-plus-jakarta-sans), system-ui, sans-serif;
+  font-size: 1.35em;
+  font-weight: 700;
+  line-height: 1.3;
+  letter-spacing: -0.02em;
+  color: var(--text-primary);
+  margin-top: 1.1em;
+  margin-bottom: 0.3em;
+}
+
+.pebble-editor .ProseMirror h3 {
+  font-family: var(--font-plus-jakarta-sans), system-ui, sans-serif;
+  font-size: 1.12em;
+  font-weight: 700;
+  line-height: 1.35;
+  letter-spacing: -0.01em;
+  color: var(--text-primary);
+  margin-top: 0.95em;
+  margin-bottom: 0.25em;
+}
+
+.pebble-editor .ProseMirror p.is-editor-empty:first-child::before {
+  content: attr(data-placeholder);
+  float: left;
+  color: var(--text-muted);
+  pointer-events: none;
+  height: 0;
+}
+
+.pebble-editor .ProseMirror p.is-empty::before {
+  content: attr(data-placeholder);
+  float: left;
+  color: var(--text-muted);
+  pointer-events: none;
+  height: 0;
+}
+
+.pebble-editor .ProseMirror ul:not([data-type="taskList"]) {
+  list-style-type: disc;
+  padding-left: 1.45em;
+}
+
+.pebble-editor .ProseMirror ol {
+  list-style-type: decimal;
+  padding-left: 1.45em;
+}
+
+.pebble-editor .ProseMirror li > p {
+  margin: 0.2em 0;
+}
+
+.pebble-editor .ProseMirror ul[data-type="taskList"] {
+  list-style: none;
+  padding-left: 0;
+  margin: 0.6em 0;
+}
+
+.pebble-editor .ProseMirror ul[data-type="taskList"] li {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.6rem;
+  margin: 0.32em 0;
+}
+
+.pebble-editor .ProseMirror ul[data-type="taskList"] li > label {
+  flex: 0 0 auto;
+  margin-top: 0.34em;
+  user-select: none;
+}
+
+.pebble-editor .ProseMirror ul[data-type="taskList"] li > label input[type="checkbox"] {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 17px;
+  height: 17px;
+  border-radius: 5px;
+  border: 1.5px solid var(--border-strong);
+  background: #FFFFFF;
+  cursor: pointer;
+  display: grid;
+  place-content: center;
+  transition: all 0.14s ease;
+}
+
+.pebble-editor .ProseMirror ul[data-type="taskList"] li > label input[type="checkbox"]:hover {
+  border-color: var(--brand-primary);
+}
+
+.pebble-editor .ProseMirror ul[data-type="taskList"] li > label input[type="checkbox"]:checked {
+  background: var(--brand-primary);
+  border-color: var(--brand-primary);
+}
+
+.pebble-editor .ProseMirror ul[data-type="taskList"] li > label input[type="checkbox"]:checked::after {
+  content: "";
+  width: 9px;
+  height: 5px;
+  border-left: 2px solid #FFFFFF;
+  border-bottom: 2px solid #FFFFFF;
+  transform: translateY(-1px) rotate(-45deg);
+}
+
+.pebble-editor .ProseMirror ul[data-type="taskList"] li > div {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.pebble-editor .ProseMirror ul[data-type="taskList"] li[data-checked="true"] > div {
+  color: var(--text-muted);
+  text-decoration: line-through;
+  text-decoration-color: #CFC6EA;
+}
+
+.pebble-editor .ProseMirror blockquote {
+  border-left: 3px solid var(--brand-primary);
+  background: #F8F7FC;
+  border-radius: 0 10px 10px 0;
+  padding: 0.65em 1em;
+  color: var(--text-secondary);
+  margin: 0.85em 0;
+}
+
+.pebble-editor .ProseMirror code {
+  font-family: var(--font-jetbrains-mono), ui-monospace, monospace;
+  font-size: 0.88em;
+  background: var(--bg-subtle);
+  color: #4107E3;
+  border: 1px solid var(--border-hairline);
+  border-radius: 6px;
+  padding: 0.12em 0.38em;
+}
+
+.pebble-editor .ProseMirror pre {
+  font-family: var(--font-jetbrains-mono), ui-monospace, monospace;
+  font-size: 13px;
+  line-height: 1.6;
+  background: #F6F4FC;
+  color: var(--text-primary);
+  border: 1px solid var(--border-hairline);
+  border-radius: 12px;
+  padding: 0.9rem 1.05rem;
+  overflow-x: auto;
+  margin: 0.9em 0;
+}
+
+.pebble-editor .ProseMirror pre code {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  color: inherit;
+  font-size: inherit;
+}
+
+.pebble-editor .ProseMirror mark {
+  background: #EDE6FE;
+  color: #14121F;
+  border-radius: 4px;
+  padding: 0.05em 0.2em;
+}
+
+.pebble-editor .ProseMirror hr {
+  border: 0;
+  border-top: 1px solid var(--border-hairline);
+  margin: 1.4em 0;
+}
+
+.pebble-editor .ProseMirror a {
+  color: var(--brand-primary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}

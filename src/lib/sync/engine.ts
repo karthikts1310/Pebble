@@ -51,7 +51,9 @@ async function executeSync(userId: string): Promise<SyncResult> {
   const supabase = createClient();
 
   try {
-    // 1. Flush queued outbound upserts in FK-safe order
+    // 1. Flush queued outbound upserts in FK-safe order using snapshot comparison.
+    //    If the user edits the same record while an upsert is in flight, its queued
+    //    `updated_at` advances — we MUST keep that newer entry instead of deleting it.
     const queueItems = await db.sync_queue.where("user_id").equals(userId).toArray();
     queueItems.sort(
       (a, b) => TABLE_ORDER.indexOf(a.table) - TABLE_ORDER.indexOf(b.table)
@@ -63,11 +65,23 @@ async function executeSync(userId: string): Promise<SyncResult> {
         .upsert(item.payload as never, { onConflict: "id" });
 
       if (error) {
-        await db.sync_queue.update(item.id, { attempts: item.attempts + 1 });
+        const current = await db.sync_queue.get(item.id);
+        if (current && current.updated_at === item.updated_at) {
+          await db.sync_queue.update(item.id, { attempts: current.attempts + 1 });
+        }
         throw new Error(`Sync failed for ${item.table}: ${error.message}`);
       }
-      await db.sync_queue.delete(item.id);
+
+      // Only remove the queue entry if no newer local edit overwrote it mid-flight
+      const latestQueued = await db.sync_queue.get(item.id);
+      if (latestQueued && latestQueued.updated_at === item.updated_at) {
+        await db.sync_queue.delete(item.id);
+      }
     }
+
+    // Re-read remaining queued keys so pulled server rows never clobber newer local edits
+    const remainingQueue = await db.sync_queue.where("user_id").equals(userId).toArray();
+    const pendingKeys = new Set(remainingQueue.map((q) => q.id));
 
     // 2. Pull incremental deltas from Supabase
     const metaKey = `last_synced_at:${userId}`;
@@ -75,19 +89,42 @@ async function executeSync(userId: string): Promise<SyncResult> {
     const since = lastMeta?.value ?? null;
     const syncTimestamp = new Date().toISOString();
 
+    const safeMerge = async <T extends { id: string; updated_at: string }>(
+      table: SyncTableName,
+      rows: T[]
+    ) => {
+      if (!rows.length) return;
+      const tbl = db.table<T, string>(table);
+      const toWrite: T[] = [];
+      for (const remote of rows) {
+        if (pendingKeys.has(`${table}:${remote.id}`)) {
+          continue; // Never overwrite a record with unsynced local changes
+        }
+        const local = await tbl.get(remote.id);
+        if (!local || remote.updated_at >= local.updated_at) {
+          toWrite.push(remote);
+        }
+      }
+      if (toWrite.length) {
+        await tbl.bulkPut(toWrite);
+      }
+    };
+
     const pullProfiles = async () => {
       const q = supabase.from("profiles").select("*").eq("id", userId);
       const { data, error } = await (since ? q.gt("updated_at", since) : q);
       if (error) throw error;
-      if (data?.length) await db.profiles.bulkPut(data as Profile[]);
+      if (data?.length) await safeMerge<Profile>("profiles", data as Profile[]);
     };
 
-    const pullTable = async <T extends { id: string }>(table: Exclude<SyncTableName, "profiles">) => {
+    const pullTable = async <T extends { id: string; updated_at: string }>(
+      table: Exclude<SyncTableName, "profiles">
+    ) => {
       const q = supabase.from(table).select("*").eq("user_id", userId);
       const { data, error } = await (since ? q.gt("updated_at", since) : q);
       if (error) throw error;
       if (data?.length) {
-        await db.table<T, string>(table).bulkPut(data as unknown as T[]);
+        await safeMerge<T>(table, data as unknown as T[]);
       }
     };
 
@@ -100,12 +137,15 @@ async function executeSync(userId: string): Promise<SyncResult> {
       pullTable<CalendarEvent>("calendar_events"),
     ]);
 
-    await db.meta.put({ key: metaKey, value: syncTimestamp });
-    const pendingCount = await db.sync_queue.where("user_id").equals(userId).count();
+    // Only advance `last_synced_at` when no newer edits remain queued
+    const pendingCount = remainingQueue.length;
+    if (pendingCount === 0) {
+      await db.meta.put({ key: metaKey, value: syncTimestamp });
+    }
 
     return {
       status: "synced",
-      lastSyncedAt: syncTimestamp,
+      lastSyncedAt: pendingCount === 0 ? syncTimestamp : lastMeta?.value ?? null,
       pendingCount,
     };
   } catch (err) {

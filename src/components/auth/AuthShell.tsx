@@ -88,7 +88,7 @@ export function AuthShell({
                   Today&apos;s Focus
                 </span>
                 <span className="rounded-full bg-selected px-2.5 py-0.5 font-mono text-[11px] font-semibold text-brand tabular-nums">
-                  Local-first
+                  Always ready
                 </span>
               </div>
               {[
@@ -104,7 +104,7 @@ export function AuthShell({
             </div>
 
             <div className="relative text-[12.5px] text-ink-muted">
-              Encrypted sessions · Row-Level Security · Zero dark-mode clutter
+              Private, encrypted sessions · Synced across devices
             </div>
           </aside>
         </div>

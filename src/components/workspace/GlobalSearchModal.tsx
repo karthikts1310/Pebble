@@ -56,7 +56,7 @@ function GlobalSearchDialog() {
         results.push({
           id: `note:${note.id}`,
           group: "Notes",
-          title: note.title,
+          title: note.title.trim() || "Untitled",
           subtitle: matchedPage?.content_text?.slice(0, 72) || matchedPage?.title || "Note",
           href: `/notes/${note.id}`,
         });

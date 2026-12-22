@@ -1,53 +1,63 @@
 "use client";
 
-import { Check, CloudOff, Loader2, RefreshCw } from "lucide-react";
+import { CloudAlert, CloudCheck, CloudOff, CloudUpload } from "lucide-react";
 import { useWorkspaceStore } from "@/store/workspace";
 import { cn } from "@/lib/utils";
 
 export function SyncStatusBadge({ compact = false }: { compact?: boolean }) {
   const syncStatus = useWorkspaceStore((s) => s.syncStatus);
   const pendingCount = useWorkspaceStore((s) => s.pendingCount);
-  const syncNow = useWorkspaceStore((s) => s.syncNow);
+  const flushSyncNow = useWorkspaceStore((s) => s.flushSyncNow);
 
-  const label =
-    syncStatus === "syncing"
-      ? "Syncing…"
-      : syncStatus === "offline"
-      ? "Offline"
-      : syncStatus === "error"
-      ? "Retry sync"
-      : pendingCount > 0
-      ? "Saving…"
-      : "Synced";
+  const isSyncing = syncStatus === "syncing";
+  const hasPending = !isSyncing && pendingCount > 0;
+  const isOffline = syncStatus === "offline";
+  const isError = syncStatus === "error";
 
-  const tone =
-    syncStatus === "offline"
-      ? "text-[#B45309] bg-[#FFFBEB] border-[#FDE68A]"
-      : syncStatus === "error"
-      ? "text-[#BE123C] bg-[#FFF1F2] border-[#FECDD3]"
-      : syncStatus === "syncing" || pendingCount > 0
-      ? "text-brand bg-selected border-brand-tint-mid"
-      : "text-[#047857] bg-[#ECFDF3] border-[#A7F3D0]";
+  const label = isOffline
+    ? "Offline"
+    : isError
+    ? "Retry sync"
+    : isSyncing
+    ? "Syncing…"
+    : hasPending
+    ? "Pending sync"
+    : "Synced";
 
-  const dotColor =
-    syncStatus === "offline"
-      ? "bg-[#F59E0B]"
-      : syncStatus === "error"
-      ? "bg-[#E11D48]"
-      : syncStatus === "syncing" || pendingCount > 0
-      ? "bg-brand animate-pulse"
-      : "bg-[#12B76A]";
+  const tone = isOffline
+    ? "text-[#B45309] bg-[#FFFBEB] border-[#FDE68A]"
+    : isError
+    ? "text-[#BE123C] bg-[#FFF1F2] border-[#FECDD3]"
+    : isSyncing || hasPending
+    ? "text-brand bg-selected border-brand-tint-mid"
+    : "text-[#047857] bg-[#ECFDF3] border-[#A7F3D0]";
+
+  const iconColor = isOffline
+    ? "text-[#D97706]"
+    : isError
+    ? "text-[#E11D48]"
+    : isSyncing || hasPending
+    ? "text-brand"
+    : "text-[#12B76A]";
+
+  const Icon = isOffline
+    ? CloudOff
+    : isError
+    ? CloudAlert
+    : isSyncing || hasPending
+    ? CloudUpload
+    : CloudCheck;
 
   if (compact) {
     return (
       <button
         type="button"
-        onClick={() => void syncNow()}
-        title={`${label}${pendingCount > 0 ? ` (${pendingCount} pending)` : ""}`}
+        onClick={() => void flushSyncNow()}
+        title={`${label} — click to sync now`}
         aria-label={`Sync status: ${label}`}
         className="inline-flex h-9 w-9 items-center justify-center rounded-[10px] hover:bg-subtle transition-colors cursor-pointer"
       >
-        <span className={cn("h-2.5 w-2.5 rounded-full", dotColor)} />
+        <Icon className={cn("h-[18px] w-[18px]", iconColor, isSyncing && "animate-pulse")} />
       </button>
     );
   }
@@ -55,22 +65,15 @@ export function SyncStatusBadge({ compact = false }: { compact?: boolean }) {
   return (
     <button
       type="button"
-      onClick={() => void syncNow()}
-      title="Click to sync now"
+      onClick={() => void flushSyncNow()}
+      title="Auto-syncs every minute · Click to sync now"
+      aria-label={`Sync status: ${label}`}
       className={cn(
-        "inline-flex h-8 items-center gap-1.5 rounded-full border px-2.5 text-[12px] font-medium transition-opacity hover:opacity-85 cursor-pointer",
+        "inline-flex h-8 items-center gap-1.5 rounded-full border px-2.5 text-[12px] font-semibold transition-opacity hover:opacity-85 cursor-pointer",
         tone
       )}
     >
-      {syncStatus === "syncing" || pendingCount > 0 ? (
-        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-      ) : syncStatus === "offline" ? (
-        <CloudOff className="h-3.5 w-3.5" />
-      ) : syncStatus === "error" ? (
-        <RefreshCw className="h-3.5 w-3.5" />
-      ) : (
-        <Check className="h-3.5 w-3.5 stroke-[2.5]" />
-      )}
+      <Icon className={cn("h-3.5 w-3.5 shrink-0", isSyncing && "animate-pulse")} />
       <span>{label}</span>
     </button>
   );

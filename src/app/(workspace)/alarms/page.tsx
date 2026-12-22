@@ -23,7 +23,7 @@ export default function AlarmsPage() {
             Alarms &amp; Reminders
           </h2>
           <p className="mt-0.5 text-[14px] text-ink-secondary">
-            Manage daily routines and recurring reminders. Custom recurrence builder &amp; Web Push arrive in Phase B.
+            Manage daily routines and recurring reminders in one place.
           </p>
         </div>
         <Button onClick={() => openQuickCapture("reminder")}>

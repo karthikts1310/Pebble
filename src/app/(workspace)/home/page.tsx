@@ -64,7 +64,6 @@ export default function HomeDashboardPage() {
   const updateTodo = useWorkspaceStore((s) => s.updateTodo);
   const deleteTodo = useWorkspaceStore((s) => s.deleteTodo);
   const togglePinNote = useWorkspaceStore((s) => s.togglePinNote);
-  const createNote = useWorkspaceStore((s) => s.createNote);
   const toggleAlarm = useWorkspaceStore((s) => s.toggleAlarm);
   const openQuickCapture = useWorkspaceStore((s) => s.openQuickCapture);
 
@@ -187,8 +186,7 @@ export default function HomeDashboardPage() {
   };
 
   const handleCreateFirstNote = () => {
-    const { note } = createNote({ title: "Untitled Note" });
-    router.push(`/notes/${note.id}`);
+    router.push("/notes/new");
   };
 
   if (!hydrated) {
@@ -585,7 +583,7 @@ export default function HomeDashboardPage() {
                         </button>
                       </div>
                       <h4 className="mt-3 truncate font-heading text-[14.5px] font-bold text-ink">
-                        {note.title}
+                        {note.title.trim() || "Untitled"}
                       </h4>
                       <p className="mt-1 line-clamp-2 text-[12.5px] leading-relaxed text-ink-secondary">
                         {preview}
