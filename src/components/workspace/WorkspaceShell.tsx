@@ -512,12 +512,7 @@ export function WorkspaceShell({
             </div>
 
             {/* Sync Status */}
-            <div className="hidden sm:block">
-              <SyncStatusBadge />
-            </div>
-            <div className="sm:hidden">
-              <SyncStatusBadge compact />
-            </div>
+            <SyncStatusBadge compact />
 
             {/* Profile Avatar Dropdown */}
             <div className="relative" ref={profileMenuRef}>
