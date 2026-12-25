@@ -20,6 +20,17 @@ import { toast } from "sonner";
 import { PasswordField } from "@/components/auth/PasswordField";
 import { Button } from "@/components/ui/Button";
 import { clearUserLocalData } from "@/lib/db/dexie";
+import {
+  cancelAllNativeAlarms,
+  getNativeAlarmPermissions,
+  isNativeAndroid,
+  openNativeBatterySettings,
+  openNativeExactAlarmSettings,
+  requestNativeAlarmPermissions,
+  type NativeAlarmPermissions,
+} from "@/lib/native-alarms";
+import { requestPushPermissionAndSubscribe } from "@/lib/push";
+import { apiUrl } from "@/lib/routes";
 import { createClient } from "@/lib/supabase/client";
 import { useWorkspaceStore } from "@/store/workspace";
 import {
@@ -57,12 +68,19 @@ export default function SettingsPage() {
   const [savingPassword, setSavingPassword] = useState(false);
 
   const [pushOverride, setPushOverride] = useState<NotificationPermission | null>(null);
+  const [nativePerms, setNativePerms] = useState<NativeAlarmPermissions | null>(null);
+  const nativeAndroid = isNativeAndroid();
   const detectedPushState = useSyncExternalStore<NotificationPermission | "unsupported">(
     () => () => {},
     () => ("Notification" in window ? Notification.permission : "unsupported"),
     () => "default"
   );
   const pushState = pushOverride ?? detectedPushState;
+
+  const refreshNativePerms = async () => {
+    const res = await getNativeAlarmPermissions();
+    if (res) setNativePerms(res);
+  };
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleteConfirm, setDeleteConfirm] = useState("");
   const [deleting, setDeleting] = useState(false);
@@ -111,17 +129,18 @@ export default function SettingsPage() {
   };
 
   const handleRequestNotification = async () => {
-    if (typeof window === "undefined" || !("Notification" in window)) {
+    const res = await requestPushPermissionAndSubscribe();
+    if (res.permission === "unsupported") {
       toast.error("Notifications are not supported in this browser.");
       return;
     }
-    const perm = await Notification.requestPermission();
-    setPushOverride(perm);
-    if (perm === "granted") toast.success("Notifications enabled for Pebble.");
-    else if (perm === "denied") toast.error("Notifications are blocked in browser settings.");
+    setPushOverride(res.permission);
+    if (res.permission === "granted") toast.success("Notifications enabled for Pebble.");
+    else if (res.permission === "denied") toast.error("Notifications are blocked in browser settings.");
   };
 
   const handleSignOut = async () => {
+    await cancelAllNativeAlarms();
     const supabase = createClient();
     await supabase.auth.signOut();
     if (userId) await clearUserLocalData(userId);
@@ -134,7 +153,16 @@ export default function SettingsPage() {
     if (deleteConfirm !== "DELETE") return;
     setDeleting(true);
     try {
-      const res = await fetch("/api/account", { method: "DELETE" });
+      const supabase = createClient();
+      const { data: sessionData } = await supabase.auth.getSession();
+      const headers: Record<string, string> = {};
+      if (sessionData.session?.access_token) {
+        headers.Authorization = `Bearer ${sessionData.session.access_token}`;
+      }
+      const res = await fetch(apiUrl("/api/account"), {
+        method: "DELETE",
+        headers,
+      });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         toast.error(
@@ -351,24 +379,81 @@ export default function SettingsPage() {
           <h3 className="font-heading text-[16px] font-bold text-ink">Notifications</h3>
         </div>
 
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-[12px] border border-hairline bg-canvas p-4">
-          <div>
-            <p className="font-heading text-[14px] font-semibold text-ink">
-              Browser Push Permission
-            </p>
-            <p className="text-[12.5px] text-ink-secondary">
-              Status:{" "}
-              <span className="font-semibold text-ink capitalize">
-                {pushState === "unsupported" ? "Not supported" : pushState}
-              </span>
-            </p>
+        {nativeAndroid ? (
+          <div className="space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-[12px] border border-hairline bg-canvas p-4">
+              <div>
+                <p className="font-heading text-[14px] font-semibold text-ink">
+                  Android Alarm &amp; Notification Permissions
+                </p>
+                <p className="text-[12.5px] text-ink-secondary">
+                  Notifications:{" "}
+                  <span className="font-semibold text-ink capitalize">
+                    {nativePerms?.notifications ?? "Check status"}
+                  </span>{" "}
+                  · Exact Alarms:{" "}
+                  <span className="font-semibold text-ink">
+                    {nativePerms
+                      ? nativePerms.exactAlarm
+                        ? "Allowed"
+                        : "Restricted"
+                      : "Check status"}
+                  </span>
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  size="sm"
+                  variant="soft"
+                  onClick={async () => {
+                    const res = await requestNativeAlarmPermissions();
+                    if (res) {
+                      setNativePerms(res);
+                      toast.success("Permissions updated");
+                    } else {
+                      await refreshNativePerms();
+                    }
+                  }}
+                >
+                  Allow Permissions
+                </Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => void openNativeExactAlarmSettings()}
+                >
+                  Exact Alarm Settings
+                </Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => void openNativeBatterySettings()}
+                >
+                  Battery Settings
+                </Button>
+              </div>
+            </div>
           </div>
-          {pushState === "default" && (
-            <Button size="sm" variant="soft" onClick={() => void handleRequestNotification()}>
-              Enable Notifications
-            </Button>
-          )}
-        </div>
+        ) : (
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-[12px] border border-hairline bg-canvas p-4">
+            <div>
+              <p className="font-heading text-[14px] font-semibold text-ink">
+                Browser Push Permission
+              </p>
+              <p className="text-[12.5px] text-ink-secondary">
+                Status:{" "}
+                <span className="font-semibold text-ink capitalize">
+                  {pushState === "unsupported" ? "Not supported" : pushState}
+                </span>
+              </p>
+            </div>
+            {pushState === "default" && (
+              <Button size="sm" variant="soft" onClick={() => void handleRequestNotification()}>
+                Enable Notifications
+              </Button>
+            )}
+          </div>
+        )}
 
         <div className="space-y-3">
           {[

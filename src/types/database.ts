@@ -20,6 +20,8 @@ export type Database = {
           is_active: boolean;
           last_triggered_at: string | null;
           next_trigger_at: string | null;
+          repeat_interval_mins: number;
+          retry_count: number;
           rrule: string | null;
           snooze_minutes: number;
           sound_preset: string;
@@ -36,6 +38,8 @@ export type Database = {
           is_active?: boolean;
           last_triggered_at?: string | null;
           next_trigger_at?: string | null;
+          repeat_interval_mins?: number;
+          retry_count?: number;
           rrule?: string | null;
           snooze_minutes?: number;
           sound_preset?: string;
@@ -52,6 +56,8 @@ export type Database = {
           is_active?: boolean;
           last_triggered_at?: string | null;
           next_trigger_at?: string | null;
+          repeat_interval_mins?: number;
+          retry_count?: number;
           rrule?: string | null;
           snooze_minutes?: number;
           sound_preset?: string;
@@ -263,6 +269,39 @@ export type Database = {
         };
         Relationships: [];
       };
+      todo_groups: {
+        Row: {
+          color: string;
+          created_at: string;
+          deleted_at: string | null;
+          id: string;
+          name: string;
+          sort_order: number;
+          updated_at: string;
+          user_id: string;
+        };
+        Insert: {
+          color?: string;
+          created_at?: string;
+          deleted_at?: string | null;
+          id?: string;
+          name: string;
+          sort_order?: number;
+          updated_at?: string;
+          user_id: string;
+        };
+        Update: {
+          color?: string;
+          created_at?: string;
+          deleted_at?: string | null;
+          id?: string;
+          name?: string;
+          sort_order?: number;
+          updated_at?: string;
+          user_id?: string;
+        };
+        Relationships: [];
+      };
       todos: {
         Row: {
           completed_at: string | null;
@@ -270,6 +309,7 @@ export type Database = {
           deleted_at: string | null;
           details: string;
           due_at: string | null;
+          group_id: string | null;
           has_time: boolean;
           id: string;
           is_completed: boolean;
@@ -279,6 +319,8 @@ export type Database = {
           priority: number;
           reminder_offset_mins: number;
           reminder_type: string;
+          rrule: string | null;
+          sort_order: number;
           title: string;
           updated_at: string;
           user_id: string;
@@ -289,6 +331,7 @@ export type Database = {
           deleted_at?: string | null;
           details?: string;
           due_at?: string | null;
+          group_id?: string | null;
           has_time?: boolean;
           id?: string;
           is_completed?: boolean;
@@ -298,6 +341,8 @@ export type Database = {
           priority?: number;
           reminder_offset_mins?: number;
           reminder_type?: string;
+          rrule?: string | null;
+          sort_order?: number;
           title: string;
           updated_at?: string;
           user_id: string;
@@ -308,6 +353,7 @@ export type Database = {
           deleted_at?: string | null;
           details?: string;
           due_at?: string | null;
+          group_id?: string | null;
           has_time?: boolean;
           id?: string;
           is_completed?: boolean;
@@ -317,11 +363,20 @@ export type Database = {
           priority?: number;
           reminder_offset_mins?: number;
           reminder_type?: string;
+          rrule?: string | null;
+          sort_order?: number;
           title?: string;
           updated_at?: string;
           user_id?: string;
         };
         Relationships: [
+          {
+            foreignKeyName: "todos_group_id_fkey";
+            columns: ["group_id"];
+            isOneToOne: false;
+            referencedRelation: "todo_groups";
+            referencedColumns: ["id"];
+          },
           {
             foreignKeyName: "todos_note_page_id_fkey";
             columns: ["note_page_id"];
@@ -358,6 +413,7 @@ export type Profile = Tables<"profiles">;
 export type Note = Tables<"notes">;
 export type NotePage = Tables<"note_pages">;
 export type Todo = Tables<"todos">;
+export type TodoGroup = Tables<"todo_groups">;
 export type Alarm = Tables<"alarms">;
 export type CalendarEvent = Tables<"calendar_events">;
 export type PushSubscriptionRow = Tables<"push_subscriptions">;

@@ -7,6 +7,7 @@ import { AlertCircle, ArrowLeft, MailCheck, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 import { AuthShell } from "@/components/auth/AuthShell";
 import { OtpInput } from "@/components/auth/OtpInput";
+import { PublicAuthRedirect } from "@/components/auth/PublicAuthRedirect";
 import { Button } from "@/components/ui/Button";
 import { createClient } from "@/lib/supabase/client";
 import { getBrowserTimezone, maskEmail } from "@/lib/utils";
@@ -147,6 +148,7 @@ function VerifyEmailContent() {
       asideTitle="Just one quick step to unlock your workspace."
       asideSubtitle="Enter the 6-digit verification code from your inbox to confirm your email and step right into Pebble."
     >
+      <PublicAuthRedirect />
       <div className="space-y-6">
         <span className="inline-flex h-12 w-12 items-center justify-center rounded-[14px] bg-selected text-brand">
           <MailCheck className="h-6 w-6" />

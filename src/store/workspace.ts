@@ -1,9 +1,23 @@
 "use client";
 
 import { create } from "zustand";
+import {
+  computeNextAlarmTriggerAt,
+  DEFAULT_ALARM_REPEAT_INTERVAL_MINS,
+  MAX_ALARM_RETRIES,
+  normalizeTimeOfDay,
+} from "@/lib/alarms";
 import { enqueueUpsert, getLocalDb } from "@/lib/db/dexie";
+import { closeAlarmNotification, closeTaskNotification } from "@/lib/push";
 import { runSyncCycle } from "@/lib/sync/engine";
 import { generateId, getBrowserTimezone, NOTE_COLORS } from "@/lib/utils";
+import {
+  computeTodoNextNotifyAt,
+  getDateInputOffset,
+  getNextRecurringDueAt,
+  TODO_GROUP_COLORS,
+} from "@/lib/todos";
+import { buildDateTimeIso } from "@/lib/utils";
 import type {
   Alarm,
   CalendarEvent,
@@ -14,6 +28,7 @@ import type {
   ReminderType,
   SoundPreset,
   Todo,
+  TodoGroup,
 } from "@/types/database";
 
 export type SyncStatus = "idle" | "syncing" | "synced" | "offline" | "error";
@@ -36,6 +51,9 @@ interface CreateTodoInput {
   priority?: number;
   details?: string;
   notePageId?: string | null;
+  groupId?: string | null;
+  sortOrder?: number;
+  rrule?: string | null;
   reminderType?: ReminderType;
   reminderOffsetMins?: number;
 }
@@ -53,9 +71,11 @@ interface CreateAlarmInput {
   title: string;
   timeOfDay: string;
   rrule?: string | null;
+  oneTimeDate?: string | null;
   nextTriggerAt?: string | null;
   soundPreset?: SoundPreset;
   snoozeMinutes?: number;
+  repeatIntervalMins?: number;
   isActive?: boolean;
 }
 
@@ -65,6 +85,7 @@ interface WorkspaceState {
   profile: Profile | null;
   notes: Note[];
   notePages: NotePage[];
+  todoGroups: TodoGroup[];
   todos: Todo[];
   alarms: Alarm[];
   calendarEvents: CalendarEvent[];
@@ -106,19 +127,34 @@ interface WorkspaceState {
   deleteNotePage: (pageId: string) => void;
   duplicateNotePage: (pageId: string) => NotePage | null;
 
+  createTodoGroup: (name: string, color?: string) => TodoGroup | null;
+  updateTodoGroup: (id: string, patch: Partial<Pick<TodoGroup, "name" | "color" | "sort_order">>) => void;
+  deleteTodoGroup: (id: string) => void;
+
   createTodo: (input: CreateTodoInput) => Todo | null;
   updateTodo: (id: string, patch: Partial<Omit<Todo, "id" | "user_id" | "created_at">>) => void;
-  toggleTodo: (id: string) => void;
-  deleteTodo: (id: string) => void;
+  toggleTodo: (id: string) => Todo | null;
+  deleteTodo: (id: string) => Todo | null;
+  restoreTodo: (todo: Todo) => void;
+  clearCompletedTodos: () => number;
 
   createEvent: (input: CreateEventInput) => CalendarEvent | null;
   updateEvent: (id: string, patch: Partial<Omit<CalendarEvent, "id" | "user_id" | "created_at">>) => void;
   deleteEvent: (id: string) => void;
 
   createAlarm: (input: CreateAlarmInput) => Alarm | null;
-  updateAlarm: (id: string, patch: Partial<Omit<Alarm, "id" | "user_id" | "created_at">>) => void;
+  updateAlarm: (
+    id: string,
+    patch: Partial<Omit<Alarm, "id" | "user_id" | "created_at">> & {
+      oneTimeDate?: string | null;
+    }
+  ) => void;
   toggleAlarm: (id: string) => void;
-  deleteAlarm: (id: string) => void;
+  snoozeAlarm: (id: string, minutes?: number) => void;
+  dismissAlarm: (id: string) => void;
+  missAlarm: (id: string) => "retried" | "settled" | null;
+  deleteAlarm: (id: string) => Alarm | null;
+  restoreAlarm: (alarm: Alarm) => void;
 }
 
 let syncTimer: ReturnType<typeof setTimeout> | null = null;
@@ -154,6 +190,14 @@ function defaultProfile(userId: string, fallbackName = ""): Profile {
   };
 }
 
+function normalizeAlarmRow(a: Alarm): Alarm {
+  return {
+    ...a,
+    repeat_interval_mins: a.repeat_interval_mins ?? DEFAULT_ALARM_REPEAT_INTERVAL_MINS,
+    retry_count: a.retry_count ?? 0,
+  };
+}
+
 function filterActive<T extends { deleted_at: string | null }>(rows: T[]): T[] {
   return rows.filter((row) => !row.deleted_at);
 }
@@ -164,6 +208,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   profile: null,
   notes: [],
   notePages: [],
+  todoGroups: [],
   todos: [],
   alarms: [],
   calendarEvents: [],
@@ -209,17 +254,27 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     })();
 
     const db = getLocalDb();
-    const [profileRow, notes, notePages, todos, alarms, calendarEvents, pendingCount, lastMeta] =
-      await Promise.all([
-        db.profiles.get(userId),
-        db.notes.where("user_id").equals(userId).toArray(),
-        db.note_pages.where("user_id").equals(userId).toArray(),
-        db.todos.where("user_id").equals(userId).toArray(),
-        db.alarms.where("user_id").equals(userId).toArray(),
-        db.calendar_events.where("user_id").equals(userId).toArray(),
-        db.sync_queue.where("user_id").equals(userId).count(),
-        db.meta.get(`last_synced_at:${userId}`),
-      ]);
+    const [
+      profileRow,
+      notes,
+      notePages,
+      todoGroups,
+      todos,
+      alarms,
+      calendarEvents,
+      pendingCount,
+      lastMeta,
+    ] = await Promise.all([
+      db.profiles.get(userId),
+      db.notes.where("user_id").equals(userId).toArray(),
+      db.note_pages.where("user_id").equals(userId).toArray(),
+      db.todo_groups.where("user_id").equals(userId).toArray(),
+      db.todos.where("user_id").equals(userId).toArray(),
+      db.alarms.where("user_id").equals(userId).toArray(),
+      db.calendar_events.where("user_id").equals(userId).toArray(),
+      db.sync_queue.where("user_id").equals(userId).count(),
+      db.meta.get(`last_synced_at:${userId}`),
+    ]);
 
     const resolvedProfile = profileRow ?? defaultProfile(userId, fallbackFullName);
 
@@ -230,8 +285,11 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       profile: resolvedProfile,
       notes: filterActive(notes).sort((a, b) => b.updated_at.localeCompare(a.updated_at)),
       notePages: filterActive(notePages).sort((a, b) => a.sort_order - b.sort_order),
+      todoGroups: filterActive(todoGroups).sort((a, b) => a.sort_order - b.sort_order),
       todos: filterActive(todos).sort((a, b) => b.updated_at.localeCompare(a.updated_at)),
-      alarms: filterActive(alarms).sort((a, b) => a.time_of_day.localeCompare(b.time_of_day)),
+      alarms: filterActive(alarms)
+        .map(normalizeAlarmRow)
+        .sort((a, b) => a.time_of_day.localeCompare(b.time_of_day)),
       calendarEvents: filterActive(calendarEvents).sort((a, b) =>
         a.start_at.localeCompare(b.start_at)
       ),
@@ -268,11 +326,12 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     const result = await runSyncCycle(userId);
 
     const db = getLocalDb();
-    const [profileRow, notes, notePages, todos, alarms, calendarEvents, pendingQueue] =
+    const [profileRow, notes, notePages, todoGroups, todos, alarms, calendarEvents, pendingQueue] =
       await Promise.all([
         db.profiles.get(userId),
         db.notes.where("user_id").equals(userId).toArray(),
         db.note_pages.where("user_id").equals(userId).toArray(),
+        db.todo_groups.where("user_id").equals(userId).toArray(),
         db.todos.where("user_id").equals(userId).toArray(),
         db.alarms.where("user_id").equals(userId).toArray(),
         db.calendar_events.where("user_id").equals(userId).toArray(),
@@ -325,12 +384,15 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       notePages: mergeSlice("note_pages", state.notePages, notePages).sort(
         (a, b) => a.sort_order - b.sort_order
       ),
+      todoGroups: mergeSlice("todo_groups", state.todoGroups, todoGroups).sort(
+        (a, b) => a.sort_order - b.sort_order
+      ),
       todos: mergeSlice("todos", state.todos, todos).sort((a, b) =>
         b.updated_at.localeCompare(a.updated_at)
       ),
-      alarms: mergeSlice("alarms", state.alarms, alarms).sort((a, b) =>
-        a.time_of_day.localeCompare(b.time_of_day)
-      ),
+      alarms: mergeSlice("alarms", state.alarms, alarms)
+        .map(normalizeAlarmRow)
+        .sort((a, b) => a.time_of_day.localeCompare(b.time_of_day)),
       calendarEvents: mergeSlice("calendar_events", state.calendarEvents, calendarEvents).sort(
         (a, b) => a.start_at.localeCompare(b.start_at)
       ),
@@ -362,6 +424,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       profile: null,
       notes: [],
       notePages: [],
+      todoGroups: [],
       todos: [],
       alarms: [],
       calendarEvents: [],
@@ -609,6 +672,108 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     scheduleSync(get);
   },
 
+  createTodoGroup: (name, color) => {
+    const userId = get().userId;
+    const clean = name.trim();
+    if (!userId || !clean) return null;
+    const now = new Date().toISOString();
+    const existingGroups = get().todoGroups;
+    const group: TodoGroup = {
+      id: generateId(),
+      user_id: userId,
+      name: clean,
+      color: color || TODO_GROUP_COLORS[existingGroups.length % TODO_GROUP_COLORS.length],
+      sort_order: existingGroups.length,
+      deleted_at: null,
+      created_at: now,
+      updated_at: now,
+    };
+    set((state) => ({
+      todoGroups: [...state.todoGroups, group],
+      pendingCount: state.pendingCount + 1,
+    }));
+    const db = getLocalDb();
+    void db.todo_groups.put(group);
+    void enqueueUpsert(
+      userId,
+      "todo_groups",
+      group.id,
+      group as unknown as Record<string, unknown>,
+      now
+    );
+    scheduleSync(get);
+    return group;
+  },
+
+  updateTodoGroup: (id, patch) => {
+    const userId = get().userId;
+    const existing = get().todoGroups.find((g) => g.id === id);
+    if (!userId || !existing) return;
+    const now = new Date().toISOString();
+    const updated: TodoGroup = { ...existing, ...patch, updated_at: now };
+    set((state) => ({
+      todoGroups: state.todoGroups
+        .map((g) => (g.id === id ? updated : g))
+        .sort((a, b) => a.sort_order - b.sort_order),
+      pendingCount: state.pendingCount + 1,
+    }));
+    const db = getLocalDb();
+    void db.todo_groups.put(updated);
+    void enqueueUpsert(
+      userId,
+      "todo_groups",
+      id,
+      updated as unknown as Record<string, unknown>,
+      now
+    );
+    scheduleSync(get);
+  },
+
+  deleteTodoGroup: (id) => {
+    const userId = get().userId;
+    const existing = get().todoGroups.find((g) => g.id === id);
+    if (!userId || !existing) return;
+    const now = new Date().toISOString();
+    const deleted: TodoGroup = { ...existing, deleted_at: now, updated_at: now };
+
+    const affectedTodos = get().todos.filter((t) => t.group_id === id);
+    const updatedTodos = affectedTodos.map((t) => ({
+      ...t,
+      group_id: null,
+      updated_at: now,
+    }));
+
+    set((state) => ({
+      todoGroups: state.todoGroups.filter((g) => g.id !== id),
+      todos: state.todos.map((t) =>
+        t.group_id === id ? { ...t, group_id: null, updated_at: now } : t
+      ),
+      pendingCount: state.pendingCount + 1 + updatedTodos.length,
+    }));
+    const db = getLocalDb();
+    void db.todo_groups.put(deleted);
+    void enqueueUpsert(
+      userId,
+      "todo_groups",
+      id,
+      deleted as unknown as Record<string, unknown>,
+      now
+    );
+    if (updatedTodos.length > 0) {
+      void db.todos.bulkPut(updatedTodos);
+      for (const t of updatedTodos) {
+        void enqueueUpsert(
+          userId,
+          "todos",
+          t.id,
+          t as unknown as Record<string, unknown>,
+          now
+        );
+      }
+    }
+    scheduleSync(get);
+  },
+
   createTodo: ({
     title,
     dueAt = null,
@@ -616,31 +781,47 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     priority = 0,
     details = "",
     notePageId = null,
+    groupId = null,
+    sortOrder = 0,
+    rrule = null,
     reminderType = "none",
     reminderOffsetMins = 0,
   }) => {
     const userId = get().userId;
     if (!userId || !title.trim()) return null;
     const now = new Date().toISOString();
-    const nextNotifyAt =
-      dueAt && reminderType !== "none"
-        ? new Date(new Date(dueAt).getTime() - reminderOffsetMins * 60000).toISOString()
-        : null;
+    const tz = get().profile?.timezone || undefined;
+    const effectiveDueAt =
+      !dueAt && rrule ? buildDateTimeIso(getDateInputOffset(0, tz)) : dueAt;
+    const resolvedReminderType = effectiveDueAt ? reminderType : "none";
+    const resolvedOffset = resolvedReminderType === "none" ? 0 : reminderOffsetMins;
+    const nextNotifyAt = computeTodoNextNotifyAt(
+      effectiveDueAt,
+      resolvedReminderType,
+      resolvedOffset,
+      false
+    );
+    const isAlreadyPast = nextNotifyAt
+      ? new Date(nextNotifyAt).getTime() < Date.now() - 60_000
+      : false;
     const todo: Todo = {
       id: generateId(),
       user_id: userId,
       note_page_id: notePageId,
+      group_id: groupId,
+      sort_order: sortOrder,
+      rrule: rrule || null,
       title: title.trim(),
       details: details.trim(),
       is_completed: false,
       completed_at: null,
-      due_at: dueAt,
-      has_time: hasTime,
+      due_at: effectiveDueAt,
+      has_time: Boolean(effectiveDueAt && hasTime),
       priority,
-      reminder_type: reminderType,
-      reminder_offset_mins: reminderOffsetMins,
+      reminder_type: resolvedReminderType,
+      reminder_offset_mins: resolvedOffset,
       next_notify_at: nextNotifyAt,
-      notified_at: null,
+      notified_at: isAlreadyPast ? now : null,
       deleted_at: null,
       created_at: now,
       updated_at: now,
@@ -652,7 +833,11 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     const db = getLocalDb();
     void db.todos.put(todo);
     void enqueueUpsert(userId, "todos", todo.id, todo as unknown as Record<string, unknown>, now);
-    scheduleSync(get);
+    if (nextNotifyAt && !isAlreadyPast && typeof navigator !== "undefined" && navigator.onLine) {
+      scheduleFollowUpSync(get, 800);
+    } else {
+      scheduleSync(get);
+    }
     return todo;
   },
 
@@ -661,33 +846,111 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     const existing = get().todos.find((t) => t.id === id);
     if (!userId || !existing) return;
     const now = new Date().toISOString();
-    const updated: Todo = { ...existing, ...patch, updated_at: now };
+    const merged: Todo = { ...existing, ...patch, updated_at: now };
+
+    const scheduleChanged =
+      patch.due_at !== undefined ||
+      patch.has_time !== undefined ||
+      patch.reminder_type !== undefined ||
+      patch.reminder_offset_mins !== undefined ||
+      patch.is_completed !== undefined;
+
+    if (!merged.due_at) {
+      merged.has_time = false;
+      merged.reminder_type = "none";
+      merged.reminder_offset_mins = 0;
+    } else if (merged.reminder_type === "none") {
+      merged.reminder_offset_mins = 0;
+    }
+
+    if (scheduleChanged) {
+      merged.next_notify_at = computeTodoNextNotifyAt(
+        merged.due_at,
+        merged.reminder_type,
+        merged.reminder_offset_mins,
+        merged.is_completed
+      );
+
+      if (merged.is_completed) {
+        void closeTaskNotification(id);
+      } else if (
+        patch.notified_at === undefined &&
+        (patch.due_at !== undefined ||
+          patch.reminder_type !== undefined ||
+          patch.reminder_offset_mins !== undefined ||
+          (patch.is_completed === false && existing.is_completed))
+      ) {
+        const isPast = merged.next_notify_at
+          ? new Date(merged.next_notify_at).getTime() < Date.now() - 60_000
+          : false;
+        merged.notified_at = isPast ? existing.notified_at ?? now : null;
+      }
+    }
+
     set((state) => ({
-      todos: state.todos.map((t) => (t.id === id ? updated : t)),
+      todos: state.todos.map((t) => (t.id === id ? merged : t)),
       pendingCount: state.pendingCount + 1,
     }));
     const db = getLocalDb();
-    void db.todos.put(updated);
-    void enqueueUpsert(userId, "todos", id, updated as unknown as Record<string, unknown>, now);
-    scheduleSync(get);
+    void db.todos.put(merged);
+    void enqueueUpsert(userId, "todos", id, merged as unknown as Record<string, unknown>, now);
+    if (
+      (existing.next_notify_at || merged.next_notify_at) &&
+      typeof navigator !== "undefined" &&
+      navigator.onLine
+    ) {
+      scheduleFollowUpSync(get, 800);
+    } else {
+      scheduleSync(get);
+    }
   },
 
   toggleTodo: (id) => {
     const existing = get().todos.find((t) => t.id === id);
-    if (!existing) return;
+    if (!existing) return null;
     const nextDone = !existing.is_completed;
     get().updateTodo(id, {
       is_completed: nextDone,
       completed_at: nextDone ? new Date().toISOString() : null,
     });
+
+    if (nextDone && existing.rrule) {
+      const tz = get().profile?.timezone || undefined;
+      const nextDueAt = getNextRecurringDueAt(
+        existing.due_at,
+        existing.rrule,
+        existing.has_time,
+        tz
+      );
+      const nextTask = get().createTodo({
+        title: existing.title,
+        details: existing.details,
+        dueAt: nextDueAt,
+        hasTime: existing.has_time,
+        priority: existing.priority,
+        notePageId: existing.note_page_id,
+        groupId: existing.group_id,
+        sortOrder: existing.sort_order,
+        rrule: existing.rrule,
+        reminderType: existing.reminder_type as ReminderType,
+        reminderOffsetMins: existing.reminder_offset_mins,
+      });
+      return nextTask;
+    }
+    return null;
   },
 
   deleteTodo: (id) => {
     const userId = get().userId;
     const existing = get().todos.find((t) => t.id === id);
-    if (!userId || !existing) return;
+    if (!userId || !existing) return null;
     const now = new Date().toISOString();
-    const deleted: Todo = { ...existing, deleted_at: now, updated_at: now };
+    const deleted: Todo = {
+      ...existing,
+      next_notify_at: null,
+      deleted_at: now,
+      updated_at: now,
+    };
     set((state) => ({
       todos: state.todos.filter((t) => t.id !== id),
       pendingCount: state.pendingCount + 1,
@@ -695,7 +958,73 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     const db = getLocalDb();
     void db.todos.put(deleted);
     void enqueueUpsert(userId, "todos", id, deleted as unknown as Record<string, unknown>, now);
+    void closeTaskNotification(id);
+    if (existing.next_notify_at && typeof navigator !== "undefined" && navigator.onLine) {
+      scheduleFollowUpSync(get, 800);
+    } else {
+      scheduleSync(get);
+    }
+    return existing;
+  },
+
+  restoreTodo: (todo) => {
+    const userId = get().userId;
+    if (!userId) return;
+    const now = new Date().toISOString();
+    const restored: Todo = {
+      ...todo,
+      deleted_at: null,
+      updated_at: now,
+    };
+    set((state) => ({
+      todos: state.todos.some((t) => t.id === restored.id)
+        ? state.todos.map((t) => (t.id === restored.id ? restored : t))
+        : [restored, ...state.todos],
+      pendingCount: state.pendingCount + 1,
+    }));
+    const db = getLocalDb();
+    void db.todos.put(restored);
+    void enqueueUpsert(
+      userId,
+      "todos",
+      restored.id,
+      restored as unknown as Record<string, unknown>,
+      now
+    );
     scheduleSync(get);
+  },
+
+  clearCompletedTodos: () => {
+    const userId = get().userId;
+    if (!userId) return 0;
+    const completed = get().todos.filter((t) => t.is_completed);
+    if (completed.length === 0) return 0;
+    const now = new Date().toISOString();
+    const completedIds = new Set(completed.map((t) => t.id));
+    const tombstones = completed.map((t) => ({
+      ...t,
+      next_notify_at: null,
+      deleted_at: now,
+      updated_at: now,
+    }));
+    set((state) => ({
+      todos: state.todos.filter((t) => !completedIds.has(t.id)),
+      pendingCount: state.pendingCount + tombstones.length,
+    }));
+    const db = getLocalDb();
+    void db.todos.bulkPut(tombstones);
+    for (const item of tombstones) {
+      void closeTaskNotification(item.id);
+      void enqueueUpsert(
+        userId,
+        "todos",
+        item.id,
+        item as unknown as Record<string, unknown>,
+        now
+      );
+    }
+    scheduleSync(get);
+    return tombstones.length;
   },
 
   createEvent: ({
@@ -791,27 +1120,29 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     title,
     timeOfDay,
     rrule = null,
+    oneTimeDate = null,
     nextTriggerAt = null,
     soundPreset = "chime",
     snoozeMinutes = 10,
+    repeatIntervalMins = DEFAULT_ALARM_REPEAT_INTERVAL_MINS,
     isActive = true,
   }) => {
     const userId = get().userId;
     if (!userId || !title.trim()) return null;
     const now = new Date().toISOString();
     const tz = get().profile?.timezone || getBrowserTimezone();
-    const normalizedTime = timeOfDay.length === 5 ? `${timeOfDay}:00` : timeOfDay;
+    const normalizedTime = normalizeTimeOfDay(timeOfDay);
+    const cleanRule = rrule || null;
 
-    let computedNext = nextTriggerAt;
-    if (!computedNext) {
-      const [hh, mm] = normalizedTime.split(":").map((v) => Number.parseInt(v, 10));
-      const candidate = new Date();
-      candidate.setHours(hh || 9, mm || 0, 0, 0);
-      if (candidate.getTime() <= Date.now()) {
-        candidate.setDate(candidate.getDate() + 1);
-      }
-      computedNext = candidate.toISOString();
-    }
+    const computedNext = !isActive
+      ? null
+      : nextTriggerAt ||
+        computeNextAlarmTriggerAt({
+          timeOfDay: normalizedTime,
+          rrule: cleanRule,
+          timezone: tz,
+          oneTimeDate: cleanRule ? null : oneTimeDate,
+        });
 
     const alarm: Alarm = {
       id: generateId(),
@@ -819,24 +1150,38 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       title: title.trim(),
       time_of_day: normalizedTime,
       timezone: tz,
-      rrule,
+      rrule: cleanRule,
       next_trigger_at: computedNext,
       is_active: isActive,
       sound_preset: soundPreset,
-      snooze_minutes: snoozeMinutes,
+      snooze_minutes: Math.max(1, Math.min(120, snoozeMinutes)),
+      repeat_interval_mins: Math.max(0, Math.min(60, repeatIntervalMins)),
+      retry_count: 0,
       last_triggered_at: null,
       deleted_at: null,
       created_at: now,
       updated_at: now,
     };
     set((state) => ({
-      alarms: [...state.alarms, alarm].sort((a, b) => a.time_of_day.localeCompare(b.time_of_day)),
+      alarms: [...state.alarms, alarm].sort((a, b) =>
+        a.time_of_day.localeCompare(b.time_of_day)
+      ),
       pendingCount: state.pendingCount + 1,
     }));
     const db = getLocalDb();
     void db.alarms.put(alarm);
-    void enqueueUpsert(userId, "alarms", alarm.id, alarm as unknown as Record<string, unknown>, now);
-    scheduleSync(get);
+    void enqueueUpsert(
+      userId,
+      "alarms",
+      alarm.id,
+      alarm as unknown as Record<string, unknown>,
+      now
+    );
+    if (isActive && typeof navigator !== "undefined" && navigator.onLine) {
+      scheduleFollowUpSync(get, 800);
+    } else {
+      scheduleSync(get);
+    }
     return alarm;
   },
 
@@ -845,38 +1190,205 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     const existing = get().alarms.find((a) => a.id === id);
     if (!userId || !existing) return;
     const now = new Date().toISOString();
-    const updated: Alarm = { ...existing, ...patch, updated_at: now };
+    const { oneTimeDate, ...alarmPatch } = patch;
+    const merged: Alarm = { ...existing, ...alarmPatch, updated_at: now };
+
+    if (alarmPatch.time_of_day !== undefined) {
+      merged.time_of_day = normalizeTimeOfDay(alarmPatch.time_of_day);
+    }
+    if (alarmPatch.rrule !== undefined) {
+      merged.rrule = alarmPatch.rrule || null;
+    }
+
+    const scheduleChanged =
+      alarmPatch.time_of_day !== undefined ||
+      alarmPatch.rrule !== undefined ||
+      alarmPatch.timezone !== undefined ||
+      oneTimeDate !== undefined ||
+      (alarmPatch.is_active === true && !existing.is_active);
+
+    if (alarmPatch.is_active === false) {
+      if (alarmPatch.retry_count === undefined) merged.retry_count = 0;
+      if (alarmPatch.next_trigger_at === undefined) merged.next_trigger_at = null;
+      void closeAlarmNotification(id);
+    } else if (scheduleChanged && alarmPatch.next_trigger_at === undefined) {
+      if (alarmPatch.retry_count === undefined) merged.retry_count = 0;
+      merged.next_trigger_at = merged.is_active
+        ? computeNextAlarmTriggerAt({
+            timeOfDay: merged.time_of_day,
+            rrule: merged.rrule,
+            timezone: merged.timezone,
+            oneTimeDate: merged.rrule ? null : oneTimeDate,
+          })
+        : null;
+    }
+
     set((state) => ({
       alarms: state.alarms
-        .map((a) => (a.id === id ? updated : a))
+        .map((a) => (a.id === id ? merged : a))
         .sort((a, b) => a.time_of_day.localeCompare(b.time_of_day)),
       pendingCount: state.pendingCount + 1,
     }));
     const db = getLocalDb();
-    void db.alarms.put(updated);
-    void enqueueUpsert(userId, "alarms", id, updated as unknown as Record<string, unknown>, now);
-    scheduleSync(get);
+    void db.alarms.put(merged);
+    void enqueueUpsert(
+      userId,
+      "alarms",
+      id,
+      merged as unknown as Record<string, unknown>,
+      now
+    );
+    if (typeof navigator !== "undefined" && navigator.onLine) {
+      scheduleFollowUpSync(get, 800);
+    } else {
+      scheduleSync(get);
+    }
   },
 
   toggleAlarm: (id) => {
     const existing = get().alarms.find((a) => a.id === id);
     if (!existing) return;
-    get().updateAlarm(id, { is_active: !existing.is_active });
+    const nextActive = !existing.is_active;
+    const tz = get().profile?.timezone || existing.timezone;
+    get().updateAlarm(id, {
+      is_active: nextActive,
+      timezone: tz,
+      retry_count: 0,
+      next_trigger_at: nextActive
+        ? computeNextAlarmTriggerAt({
+            timeOfDay: existing.time_of_day,
+            rrule: existing.rrule,
+            timezone: tz,
+          })
+        : null,
+    });
+  },
+
+  snoozeAlarm: (id, minutes) => {
+    const existing = get().alarms.find((a) => a.id === id);
+    if (!existing) return;
+    const snoozeMins = Math.max(1, Math.min(120, minutes ?? existing.snooze_minutes ?? 10));
+    const now = new Date().toISOString();
+    const snoozeIso = new Date(Date.now() + snoozeMins * 60_000).toISOString();
+    void closeAlarmNotification(id);
+    get().updateAlarm(id, {
+      is_active: true,
+      retry_count: 0,
+      last_triggered_at: now,
+      next_trigger_at: snoozeIso,
+    });
+  },
+
+  dismissAlarm: (id) => {
+    const existing = get().alarms.find((a) => a.id === id);
+    if (!existing) return;
+    const nowDate = new Date();
+    const now = nowDate.toISOString();
+    void closeAlarmNotification(id);
+
+    if (existing.rrule) {
+      const nextIso = computeNextAlarmTriggerAt({
+        timeOfDay: existing.time_of_day,
+        rrule: existing.rrule,
+        timezone: existing.timezone,
+        anchorIso: existing.next_trigger_at || existing.created_at,
+        fromDate: nowDate,
+      });
+      get().updateAlarm(id, {
+        is_active: true,
+        retry_count: 0,
+        last_triggered_at: now,
+        next_trigger_at: nextIso,
+      });
+    } else {
+      get().updateAlarm(id, {
+        is_active: false,
+        retry_count: 0,
+        last_triggered_at: now,
+        next_trigger_at: null,
+      });
+    }
+  },
+
+  missAlarm: (id) => {
+    const existing = get().alarms.find((a) => a.id === id);
+    if (!existing) return null;
+    const repeatMins = existing.repeat_interval_mins ?? 0;
+    const currentRetries = existing.retry_count ?? 0;
+
+    if (repeatMins > 0 && currentRetries < MAX_ALARM_RETRIES) {
+      const now = new Date().toISOString();
+      const nextIso = new Date(Date.now() + repeatMins * 60_000).toISOString();
+      get().updateAlarm(id, {
+        last_triggered_at: now,
+        retry_count: currentRetries + 1,
+        next_trigger_at: nextIso,
+      });
+      return "retried";
+    }
+
+    get().dismissAlarm(id);
+    return "settled";
   },
 
   deleteAlarm: (id) => {
     const userId = get().userId;
     const existing = get().alarms.find((a) => a.id === id);
-    if (!userId || !existing) return;
+    if (!userId || !existing) return null;
     const now = new Date().toISOString();
-    const deleted: Alarm = { ...existing, deleted_at: now, updated_at: now };
+    const deleted: Alarm = {
+      ...existing,
+      next_trigger_at: null,
+      deleted_at: now,
+      updated_at: now,
+    };
     set((state) => ({
       alarms: state.alarms.filter((a) => a.id !== id),
       pendingCount: state.pendingCount + 1,
     }));
     const db = getLocalDb();
     void db.alarms.put(deleted);
-    void enqueueUpsert(userId, "alarms", id, deleted as unknown as Record<string, unknown>, now);
+    void enqueueUpsert(
+      userId,
+      "alarms",
+      id,
+      deleted as unknown as Record<string, unknown>,
+      now
+    );
+    void closeAlarmNotification(id);
+    if (typeof navigator !== "undefined" && navigator.onLine) {
+      scheduleFollowUpSync(get, 800);
+    } else {
+      scheduleSync(get);
+    }
+    return existing;
+  },
+
+  restoreAlarm: (alarm) => {
+    const userId = get().userId;
+    if (!userId) return;
+    const now = new Date().toISOString();
+    const restored: Alarm = {
+      ...alarm,
+      deleted_at: null,
+      updated_at: now,
+    };
+    set((state) => ({
+      alarms: (state.alarms.some((a) => a.id === restored.id)
+        ? state.alarms.map((a) => (a.id === restored.id ? restored : a))
+        : [...state.alarms, restored]
+      ).sort((a, b) => a.time_of_day.localeCompare(b.time_of_day)),
+      pendingCount: state.pendingCount + 1,
+    }));
+    const db = getLocalDb();
+    void db.alarms.put(restored);
+    void enqueueUpsert(
+      userId,
+      "alarms",
+      restored.id,
+      restored as unknown as Record<string, unknown>,
+      now
+    );
     scheduleSync(get);
   },
 }));

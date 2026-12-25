@@ -13,6 +13,7 @@ import {
 import { LandingHeader } from "@/components/landing/LandingHeader";
 import { HeroPreview } from "@/components/landing/HeroPreview";
 import { PebbleLogo } from "@/components/brand/PebbleLogo";
+import { PublicAuthRedirect } from "@/components/auth/PublicAuthRedirect";
 
 const FEATURES = [
   {
@@ -73,6 +74,7 @@ const DIFFERENTIATORS = [
 export default function LandingPage() {
   return (
     <div className="min-h-dvh bg-canvas text-ink">
+      <PublicAuthRedirect />
       <LandingHeader />
 
       <main>

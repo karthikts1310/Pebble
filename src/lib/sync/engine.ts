@@ -7,12 +7,14 @@ import type {
   NotePage,
   Profile,
   Todo,
+  TodoGroup,
 } from "@/types/database";
 
 const TABLE_ORDER: SyncTableName[] = [
   "profiles",
   "notes",
   "note_pages",
+  "todo_groups",
   "todos",
   "alarms",
   "calendar_events",
@@ -132,6 +134,7 @@ async function executeSync(userId: string): Promise<SyncResult> {
       pullProfiles(),
       pullTable<Note>("notes"),
       pullTable<NotePage>("note_pages"),
+      pullTable<TodoGroup>("todo_groups"),
       pullTable<Todo>("todos"),
       pullTable<Alarm>("alarms"),
       pullTable<CalendarEvent>("calendar_events"),

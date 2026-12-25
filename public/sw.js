@@ -1,4 +1,4 @@
-const CACHE_NAME = "pebble-shell-v1";
+const CACHE_NAME = "pebble-shell-v2";
 const STATIC_ASSETS = [
   "/manifest.webmanifest",
   "/favicon.png",
@@ -47,7 +47,11 @@ self.addEventListener("fetch", (event) => {
   }
 
   // Cache-first for static icons/assets
-  if (url.pathname.startsWith("/icons/") || url.pathname.endsWith(".png") || url.pathname.endsWith(".ico")) {
+  if (
+    url.pathname.startsWith("/icons/") ||
+    url.pathname.endsWith(".png") ||
+    url.pathname.endsWith(".ico")
+  ) {
     event.respondWith(
       caches.match(request).then(
         (cached) =>
@@ -64,30 +68,73 @@ self.addEventListener("fetch", (event) => {
   }
 });
 
-// Foundation for Phase B Web Push notifications
+// Web Push notification receiver
 self.addEventListener("push", (event) => {
   if (!event.data) return;
-  let payload = { title: "Pebble Reminder", body: "", url: "/home", requireInteraction: false };
+  let payload = {
+    title: "Pebble Reminder",
+    body: "",
+    url: "/home",
+    requireInteraction: false,
+    renotify: false,
+    tag: undefined,
+    actions: undefined,
+    actionToken: undefined,
+    alarmId: undefined,
+  };
   try {
     payload = { ...payload, ...event.data.json() };
   } catch {
     payload.body = event.data.text();
   }
-  event.waitUntil(
-    self.registration.showNotification(payload.title, {
-      body: payload.body,
-      icon: "/icons/icon-192x192.png",
-      badge: "/icons/icon-192x192.png",
-      requireInteraction: Boolean(payload.requireInteraction),
-      vibrate: [200, 100, 200],
-      data: { url: payload.url || "/home" },
-    })
-  );
+
+  const options = {
+    body: payload.body,
+    icon: "/icons/icon-192x192.png",
+    badge: "/icons/icon-192x192.png",
+    tag: payload.tag,
+    renotify: Boolean(payload.renotify),
+    requireInteraction: Boolean(payload.requireInteraction),
+    vibrate: payload.requireInteraction ? [260, 120, 260, 120, 260] : [200, 100, 200],
+    actions: Array.isArray(payload.actions) ? payload.actions : undefined,
+    data: {
+      url: payload.url || "/home",
+      actionToken: payload.actionToken || null,
+      alarmId: payload.alarmId || null,
+    },
+  };
+
+  event.waitUntil(self.registration.showNotification(payload.title, options));
 });
 
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
-  const targetUrl = (event.notification.data && event.notification.data.url) || "/home";
+  const data = event.notification.data || {};
+  const targetUrl = data.url || "/home";
+  const action = event.action;
+
+  if ((action === "snooze" || action === "dismiss") && data.actionToken) {
+    event.waitUntil(
+      fetch("/api/alarms/respond", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action,
+          token: data.actionToken,
+          alarmId: data.alarmId,
+        }),
+      })
+        .catch(() => {})
+        .then(() => self.clients.matchAll({ type: "window", includeUncontrolled: true }))
+        .then((clients) => {
+          for (const client of clients) {
+            client.postMessage({ type: "pebble-sync-now" });
+          }
+        })
+    );
+    return;
+  }
+
   event.waitUntil(
     self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((clients) => {
       for (const client of clients) {

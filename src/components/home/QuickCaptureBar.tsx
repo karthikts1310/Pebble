@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { AlarmClock, CalendarDays, CheckSquare, FileText, Plus, Sparkles } from "lucide-react";
 import { toast } from "sonner";
+import { noteHref } from "@/lib/routes";
 import { useWorkspaceStore, type QuickCaptureType } from "@/store/workspace";
 import { buildDateTimeIso, cn } from "@/lib/utils";
 
@@ -32,7 +33,7 @@ export function QuickCaptureBar() {
     if (!clean) {
       setSelectedMode(mode);
       if (mode === "note") {
-        router.push("/notes/new");
+        router.push(noteHref("new"));
       }
       return;
     }
@@ -41,7 +42,7 @@ export function QuickCaptureBar() {
       const { note } = createNote({ title: clean });
       setText("");
       toast.success("Note saved", {
-        action: { label: "Open note", onClick: () => router.push(`/notes/${note.id}`) },
+        action: { label: "Open note", onClick: () => router.push(noteHref(note.id)) },
       });
     } else if (mode === "todo") {
       const dateStr = getOffsetDateInput(dueDay === "today" ? 0 : 1);

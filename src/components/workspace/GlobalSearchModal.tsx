@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AlarmClock, CalendarDays, CheckSquare, FileText, Search, X } from "lucide-react";
+import { noteHref } from "@/lib/routes";
 import { useWorkspaceStore } from "@/store/workspace";
 import { cn, formatTimeOfDay } from "@/lib/utils";
 import type { TimeFormatOption } from "@/types/database";
@@ -58,7 +59,7 @@ function GlobalSearchDialog() {
           group: "Notes",
           title: note.title.trim() || "Untitled",
           subtitle: matchedPage?.content_text?.slice(0, 72) || matchedPage?.title || "Note",
-          href: `/notes/${note.id}`,
+          href: noteHref(note.id),
         });
       }
       if (results.length >= 24) break;
@@ -66,12 +67,15 @@ function GlobalSearchDialog() {
 
     for (const todo of todos) {
       if (!q || todo.title.toLowerCase().includes(q) || todo.details.toLowerCase().includes(q)) {
+        const encoded = encodeURIComponent(todo.title);
         results.push({
           id: `todo:${todo.id}`,
           group: "Tasks",
           title: todo.title,
           subtitle: todo.is_completed ? "Completed task" : "Task",
-          href: "/todos",
+          href: todo.is_completed
+            ? `/todos?filter=completed&q=${encoded}`
+            : `/todos?q=${encoded}`,
         });
       }
       if (results.length >= 34) break;

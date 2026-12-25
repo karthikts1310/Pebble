@@ -7,7 +7,9 @@ import { AlertCircle, ArrowLeft, KeyRound, MailCheck, RefreshCw } from "lucide-r
 import { toast } from "sonner";
 import { AuthShell } from "@/components/auth/AuthShell";
 import { OtpInput } from "@/components/auth/OtpInput";
+import { PublicAuthRedirect } from "@/components/auth/PublicAuthRedirect";
 import { Button } from "@/components/ui/Button";
+import { getPublicSiteOrigin } from "@/lib/routes";
 import { createClient } from "@/lib/supabase/client";
 import { isValidEmail, maskEmail } from "@/lib/utils";
 
@@ -40,7 +42,7 @@ export default function ForgotPasswordPage() {
     setError(null);
     try {
       const supabase = createClient();
-      const redirectTo = `${window.location.origin}/auth/confirm?type=recovery&next=/reset-password`;
+      const redirectTo = `${getPublicSiteOrigin()}/auth/confirm?type=recovery&next=/reset-password`;
       const { error: resetErr } = await supabase.auth.resetPasswordForEmail(cleanEmail, {
         redirectTo,
       });
@@ -92,6 +94,7 @@ export default function ForgotPasswordPage() {
       asideTitle="Regain access to your workspace safely."
       asideSubtitle="We'll send a reset link and recovery code to your verified email address so you can choose a new password."
     >
+      <PublicAuthRedirect />
       <div className="space-y-6">
         <span className="inline-flex h-12 w-12 items-center justify-center rounded-[14px] bg-selected text-brand">
           {sent ? <MailCheck className="h-6 w-6" /> : <KeyRound className="h-6 w-6" />}

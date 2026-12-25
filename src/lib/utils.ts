@@ -123,7 +123,7 @@ export function formatTimeByPref(
   if (Number.isNaN(date.getTime())) return "";
   try {
     return new Intl.DateTimeFormat("en-US", {
-      hour: "2-digit",
+      hour: pref === "12h" ? "numeric" : "2-digit",
       minute: "2-digit",
       hour12: pref === "12h",
       timeZone: timeZone || undefined,
@@ -187,8 +187,17 @@ export function isSameDayInTz(a: string | Date, b: string | Date, timeZone?: str
   return getLocalDateKey(da, timeZone) === getLocalDateKey(db, timeZone);
 }
 
-export function isOverdueInTz(dueIso: string, timeZone?: string): boolean {
-  const dueKey = getLocalDateKey(new Date(dueIso), timeZone);
+export function isOverdueInTz(
+  dueIso: string,
+  timeZone?: string,
+  hasTime = false
+): boolean {
+  const dueDate = new Date(dueIso);
+  if (Number.isNaN(dueDate.getTime())) return false;
+  if (hasTime) {
+    return dueDate.getTime() < Date.now();
+  }
+  const dueKey = getLocalDateKey(dueDate, timeZone);
   const todayKey = getLocalDateKey(new Date(), timeZone);
   return dueKey < todayKey;
 }
@@ -224,34 +233,94 @@ export function describeRrule(rruleStr: string | null | undefined): string {
   }
 }
 
+export function getWallPartsInZone(date: Date, timeZone?: string) {
+  try {
+    const parts = new Intl.DateTimeFormat("en-GB", {
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hour12: false,
+      timeZone: timeZone || undefined,
+    }).formatToParts(date);
+    const get = (type: string, fb: number) =>
+      Number.parseInt(parts.find((p) => p.type === type)?.value ?? String(fb), 10);
+    return {
+      year: get("year", date.getUTCFullYear()),
+      month: get("month", date.getUTCMonth() + 1),
+      day: get("day", date.getUTCDate()),
+      hour: get("hour", date.getUTCHours()) % 24,
+      minute: get("minute", date.getUTCMinutes()),
+      second: get("second", date.getUTCSeconds()),
+    };
+  } catch {
+    return {
+      year: date.getFullYear(),
+      month: date.getMonth() + 1,
+      day: date.getDate(),
+      hour: date.getHours(),
+      minute: date.getMinutes(),
+      second: date.getSeconds(),
+    };
+  }
+}
+
 export function doesAlarmOccurOnDate(
-  alarm: { rrule: string | null; next_trigger_at: string | null; is_active: boolean },
+  alarm: {
+    rrule: string | null;
+    next_trigger_at: string | null;
+    is_active: boolean;
+    time_of_day?: string;
+    created_at?: string;
+  },
   targetDate: Date,
   timeZone?: string
 ): boolean {
   if (!alarm.is_active) return false;
-  if (!alarm.rrule) {
-    if (!alarm.next_trigger_at) return false;
-    return isSameDayInTz(alarm.next_trigger_at, targetDate, timeZone);
-  }
-  const upper = alarm.rrule.toUpperCase();
-  if (upper.includes("FREQ=DAILY") && !upper.includes("INTERVAL=")) return true;
-  if (upper.includes("FREQ=WEEKLY")) {
-    const dayMap = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"];
-    const targetDay = dayMap[targetDate.getDay()];
-    const byDayMatch = upper.match(/BYDAY=([A-Z,]+)/);
-    if (byDayMatch) {
-      return byDayMatch[1].split(",").includes(targetDay);
-    }
-    if (alarm.next_trigger_at) {
-      return new Date(alarm.next_trigger_at).getDay() === targetDate.getDay();
-    }
+  if (alarm.next_trigger_at && isSameDayInTz(alarm.next_trigger_at, targetDate, timeZone)) {
     return true;
   }
-  if (alarm.next_trigger_at) {
-    return isSameDayInTz(alarm.next_trigger_at, targetDate, timeZone);
+  if (!alarm.rrule) {
+    return false;
   }
-  return false;
+
+  const targetKey = getLocalDateKey(targetDate, timeZone);
+  const [ty, tm, td] = targetKey.split("-").map((n) => Number.parseInt(n, 10));
+  if (!ty || !tm || !td) return false;
+
+  const [hh, mm] = (alarm.time_of_day || "09:00:00")
+    .split(":")
+    .map((n) => Number.parseInt(n, 10) || 0);
+
+  const anchorSource = alarm.created_at || alarm.next_trigger_at;
+  const anchorWall = anchorSource
+    ? getWallPartsInZone(new Date(anchorSource), timeZone)
+    : { year: ty, month: tm, day: td };
+
+  const dtstart = new Date(
+    Date.UTC(anchorWall.year, anchorWall.month - 1, anchorWall.day, hh, mm, 0)
+  );
+  const dayStart = new Date(Date.UTC(ty, tm - 1, td, 0, 0, 0));
+  const dayEnd = new Date(Date.UTC(ty, tm - 1, td, 23, 59, 59));
+
+  try {
+    const clean = alarm.rrule.replace(/^RRULE:/i, "");
+    const parsed = RRule.parseString(clean);
+    const rule = new RRule({ ...parsed, dtstart });
+    return rule.between(dayStart, dayEnd, true).length > 0;
+  } catch {
+    const upper = alarm.rrule.toUpperCase();
+    if (upper.includes("FREQ=DAILY") && !upper.includes("INTERVAL=")) return true;
+    if (upper.includes("FREQ=WEEKLY")) {
+      const dayMap = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"];
+      const targetDay = dayMap[targetDate.getDay()];
+      const byDayMatch = upper.match(/BYDAY=([A-Z,]+)/);
+      if (byDayMatch) return byDayMatch[1].split(",").includes(targetDay);
+    }
+    return false;
+  }
 }
 
 export function sanitizeNextPath(nextParam: string | null | undefined, fallback = "/home"): string {

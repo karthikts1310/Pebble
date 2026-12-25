@@ -6,6 +6,7 @@ import { Suspense, useState } from "react";
 import { AlertCircle } from "lucide-react";
 import { AuthShell } from "@/components/auth/AuthShell";
 import { PasswordField } from "@/components/auth/PasswordField";
+import { PublicAuthRedirect } from "@/components/auth/PublicAuthRedirect";
 import { Button } from "@/components/ui/Button";
 import { createClient } from "@/lib/supabase/client";
 import { cn, isValidEmail, sanitizeNextPath } from "@/lib/utils";
@@ -90,6 +91,7 @@ function SignInContent() {
       asideTitle="Welcome back to your calm space."
       asideSubtitle="Pick up right where you left off — your notes, tasks, schedule, and reminders are synced and ready."
     >
+      <PublicAuthRedirect />
       <div className="space-y-6">
         <div>
           <h1 className="font-heading text-[26px] sm:text-[28px] font-bold tracking-[-0.025em] text-ink">

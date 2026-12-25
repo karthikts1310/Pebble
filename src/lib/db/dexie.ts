@@ -6,12 +6,14 @@ import type {
   NotePage,
   Profile,
   Todo,
+  TodoGroup,
 } from "@/types/database";
 
 export type SyncTableName =
   | "profiles"
   | "notes"
   | "note_pages"
+  | "todo_groups"
   | "todos"
   | "alarms"
   | "calendar_events";
@@ -35,6 +37,7 @@ class PebbleDatabase extends Dexie {
   profiles!: Table<Profile, string>;
   notes!: Table<Note, string>;
   note_pages!: Table<NotePage, string>;
+  todo_groups!: Table<TodoGroup, string>;
   todos!: Table<Todo, string>;
   alarms!: Table<Alarm, string>;
   calendar_events!: Table<CalendarEvent, string>;
@@ -48,6 +51,17 @@ class PebbleDatabase extends Dexie {
       notes: "id, user_id, updated_at, is_pinned, deleted_at",
       note_pages: "id, user_id, note_id, updated_at, deleted_at",
       todos: "id, user_id, due_at, is_completed, updated_at, deleted_at",
+      alarms: "id, user_id, is_active, next_trigger_at, updated_at, deleted_at",
+      calendar_events: "id, user_id, start_at, updated_at, deleted_at",
+      sync_queue: "id, user_id, table, updated_at",
+      meta: "key",
+    });
+    this.version(2).stores({
+      profiles: "id, updated_at",
+      notes: "id, user_id, updated_at, is_pinned, deleted_at",
+      note_pages: "id, user_id, note_id, updated_at, deleted_at",
+      todo_groups: "id, user_id, sort_order, updated_at, deleted_at",
+      todos: "id, user_id, group_id, due_at, is_completed, updated_at, deleted_at",
       alarms: "id, user_id, is_active, next_trigger_at, updated_at, deleted_at",
       calendar_events: "id, user_id, start_at, updated_at, deleted_at",
       sync_queue: "id, user_id, table, updated_at",
@@ -90,11 +104,22 @@ export async function clearUserLocalData(userId: string) {
   const db = getLocalDb();
   await db.transaction(
     "rw",
-    [db.profiles, db.notes, db.note_pages, db.todos, db.alarms, db.calendar_events, db.sync_queue, db.meta],
+    [
+      db.profiles,
+      db.notes,
+      db.note_pages,
+      db.todo_groups,
+      db.todos,
+      db.alarms,
+      db.calendar_events,
+      db.sync_queue,
+      db.meta,
+    ],
     async () => {
       await db.profiles.delete(userId);
       await db.notes.where("user_id").equals(userId).delete();
       await db.note_pages.where("user_id").equals(userId).delete();
+      await db.todo_groups.where("user_id").equals(userId).delete();
       await db.todos.where("user_id").equals(userId).delete();
       await db.alarms.where("user_id").equals(userId).delete();
       await db.calendar_events.where("user_id").equals(userId).delete();

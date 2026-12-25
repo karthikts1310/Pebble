@@ -28,7 +28,10 @@ import { SyncStatusBadge } from "@/components/workspace/SyncStatusBadge";
 import { GlobalSearchModal } from "@/components/workspace/GlobalSearchModal";
 import { QuickCaptureModal } from "@/components/workspace/QuickCaptureModal";
 import { HelpModal } from "@/components/workspace/HelpModal";
+import { ReminderEngine } from "@/components/workspace/ReminderEngine";
 import { clearUserLocalData } from "@/lib/db/dexie";
+import { cancelAllNativeAlarms } from "@/lib/native-alarms";
+import { noteHref } from "@/lib/routes";
 import { createClient } from "@/lib/supabase/client";
 import { useWorkspaceStore } from "@/store/workspace";
 import { cn, getInitials } from "@/lib/utils";
@@ -72,6 +75,8 @@ export function WorkspaceShell({
 
   const [notesExpanded, setNotesExpanded] = useState(true);
   const [quickMenuOpen, setQuickMenuOpen] = useState(false);
+  // Mobile FAB state (uncomment alongside the Mobile Quick Capture FAB JSX below to re-enable)
+  // const [mobileFabMenuOpen, setMobileFabMenuOpen] = useState(false);
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const quickMenuRef = useRef<HTMLDivElement | null>(null);
   const profileMenuRef = useRef<HTMLDivElement | null>(null);
@@ -103,6 +108,11 @@ export function WorkspaceShell({
 
     const onOnline = () => void syncNow();
     const onOffline = () => useWorkspaceStore.setState({ syncStatus: "offline" });
+    const onSwMessage = (event: MessageEvent) => {
+      if (event.data && event.data.type === "pebble-sync-now") {
+        void syncNow();
+      }
+    };
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
@@ -112,11 +122,17 @@ export function WorkspaceShell({
     window.addEventListener("online", onOnline);
     window.addEventListener("offline", onOffline);
     window.addEventListener("keydown", onKeyDown);
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.addEventListener("message", onSwMessage);
+    }
     return () => {
       clearInterval(interval);
       window.removeEventListener("online", onOnline);
       window.removeEventListener("offline", onOffline);
       window.removeEventListener("keydown", onKeyDown);
+      if ("serviceWorker" in navigator) {
+        navigator.serviceWorker.removeEventListener("message", onSwMessage);
+      }
     };
   }, [syncNow, setSearchOpen]);
 
@@ -140,23 +156,30 @@ export function WorkspaceShell({
   const displayName = profile?.full_name?.trim() || fallbackFullName || userEmail || "Pebble User";
   const initials = getInitials(displayName, userEmail);
 
+  const cleanPath = useMemo(() => {
+    if (pathname.length > 1 && pathname.endsWith("/")) return pathname.slice(0, -1);
+    return pathname;
+  }, [pathname]);
+
   const pageTitle = useMemo(() => {
-    if (pathname === "/home") return "Home";
-    if (pathname === "/notes") return "Notes";
-    if (pathname.startsWith("/notes/")) {
-      const id = pathname.split("/")[2];
+    if (cleanPath === "/home") return "Home";
+    if (cleanPath === "/notes") return "Notes";
+    if (cleanPath.startsWith("/notes/")) {
+      const id = cleanPath.split("/")[2];
       if (id === "new") return "New Note";
+      if (id === "open") return "Notes";
       const match = notes.find((n) => n.id === id);
       return match ? `Notes / ${match.title.trim() || "Untitled"}` : "Notes";
     }
-    if (pathname === "/todos") return "To-Do";
-    if (pathname === "/calendar") return "Calendar";
-    if (pathname === "/alarms") return "Alarms";
-    if (pathname === "/settings") return "Settings";
+    if (cleanPath === "/todos") return "To-Do";
+    if (cleanPath === "/calendar") return "Calendar";
+    if (cleanPath === "/alarms") return "Alarms";
+    if (cleanPath === "/settings") return "Settings";
     return "Pebble";
-  }, [pathname, notes]);
+  }, [cleanPath, notes]);
 
   const handleSignOut = async () => {
+    await cancelAllNativeAlarms();
     const supabase = createClient();
     await supabase.auth.signOut();
     await clearUserLocalData(userId);
@@ -167,7 +190,7 @@ export function WorkspaceShell({
 
   const handleQuickCreateNote = () => {
     setMobileSidebarOpen(false);
-    router.push("/notes/new");
+    router.push(noteHref("new"));
   };
 
   const renderSidebarContent = (collapsed: boolean, onNavigate?: () => void) => (
@@ -221,8 +244,8 @@ export function WorkspaceShell({
           {PRIMARY_NAV.map((item) => {
             const Icon = item.icon;
             const active =
-              pathname === item.href ||
-              (item.href !== "/home" && pathname.startsWith(`${item.href}/`));
+              cleanPath === item.href ||
+              (item.href !== "/home" && cleanPath.startsWith(`${item.href}/`));
             return (
               <Link
                 key={item.href}
@@ -279,11 +302,11 @@ export function WorkspaceShell({
                     {pinnedNotes.map((note) => (
                       <Link
                         key={note.id}
-                        href={`/notes/${note.id}`}
+                        href={noteHref(note.id)}
                         onClick={onNavigate}
                         className={cn(
                           "flex items-center gap-2 rounded-[8px] px-2.5 py-1.5 text-[13px] transition-colors",
-                          pathname === `/notes/${note.id}`
+                          cleanPath === `/notes/${note.id}`
                             ? "bg-selected font-semibold text-brand"
                             : "text-ink-secondary hover:bg-subtle hover:text-ink"
                         )}
@@ -312,11 +335,11 @@ export function WorkspaceShell({
                     recentNotes.map((note) => (
                       <Link
                         key={note.id}
-                        href={`/notes/${note.id}`}
+                        href={noteHref(note.id)}
                         onClick={onNavigate}
                         className={cn(
                           "flex items-center gap-2 rounded-[8px] px-2.5 py-1.5 text-[13px] transition-colors",
-                          pathname === `/notes/${note.id}`
+                          cleanPath === `/notes/${note.id}`
                             ? "bg-selected font-semibold text-brand"
                             : "text-ink-secondary hover:bg-subtle hover:text-ink"
                         )}
@@ -572,15 +595,60 @@ export function WorkspaceShell({
         </main>
       </div>
 
-      {/* Mobile Quick Capture FAB */}
+      {/* Mobile Quick Capture FAB + Chooser Menu (temporarily disabled; uncomment to re-enable)
+      {mobileFabMenuOpen && (
+        <div
+          className="md:hidden fixed inset-0 z-40 bg-[#14121F]/25 backdrop-blur-[1px]"
+          onClick={() => setMobileFabMenuOpen(false)}
+        >
+          <div
+            className="fixed right-4 bottom-[calc(140px+env(safe-area-inset-bottom))] w-48 rounded-[16px] border border-hairline bg-surface p-1.5 shadow-pebble space-y-0.5"
+            onClick={(e) => e.stopPropagation()}
+            role="menu"
+            aria-label="Quick capture options"
+          >
+            {[
+              { type: "note" as const, label: "New Note", icon: FileText, color: "#580CF1" },
+              { type: "todo" as const, label: "New To-Do", icon: CheckSquare, color: "#12B76A" },
+              { type: "event" as const, label: "New Event", icon: CalendarDays, color: "#0EA5E9" },
+              { type: "reminder" as const, label: "New Reminder", icon: AlarmClock, color: "#F59E0B" },
+            ].map((item) => {
+              const Icon = item.icon;
+              return (
+                <button
+                  key={item.type}
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setMobileFabMenuOpen(false);
+                    openQuickCapture(item.type);
+                  }}
+                  className="flex w-full items-center gap-2.5 rounded-[10px] px-3 py-2.5 text-[14px] font-heading font-semibold text-ink hover:bg-subtle active:bg-selected cursor-pointer"
+                >
+                  <Icon className="h-4 w-4 shrink-0" style={{ color: item.color }} />
+                  <span>{item.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       <button
         type="button"
-        onClick={() => openQuickCapture("todo")}
-        aria-label="Quick capture"
+        onClick={() => setMobileFabMenuOpen((v) => !v)}
+        aria-label={mobileFabMenuOpen ? "Close quick capture menu" : "Quick capture"}
+        aria-expanded={mobileFabMenuOpen}
         className="md:hidden fixed right-4 bottom-[calc(76px+env(safe-area-inset-bottom))] z-40 inline-flex h-14 w-14 items-center justify-center rounded-full bg-brand-gradient text-white shadow-fab active:scale-95 transition-transform"
       >
-        <Plus className="h-6 w-6 stroke-[2.5]" />
+        <Plus
+          className={cn(
+            "h-6 w-6 stroke-[2.5] transition-transform duration-150",
+            mobileFabMenuOpen && "rotate-45"
+          )}
+        />
       </button>
+      */}
 
       {/* Mobile Safe-Area Bottom Navigation */}
       <nav
@@ -591,8 +659,8 @@ export function WorkspaceShell({
           {PRIMARY_NAV.map((item) => {
             const Icon = item.icon;
             const active =
-              pathname === item.href ||
-              (item.href !== "/home" && pathname.startsWith(`${item.href}/`));
+              cleanPath === item.href ||
+              (item.href !== "/home" && cleanPath.startsWith(`${item.href}/`));
             return (
               <Link
                 key={item.href}
@@ -621,6 +689,7 @@ export function WorkspaceShell({
       <GlobalSearchModal />
       <QuickCaptureModal />
       <HelpModal />
+      <ReminderEngine />
     </div>
   );
 }

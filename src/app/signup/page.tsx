@@ -6,6 +6,7 @@ import { useState } from "react";
 import { AlertCircle } from "lucide-react";
 import { AuthShell } from "@/components/auth/AuthShell";
 import { PasswordField } from "@/components/auth/PasswordField";
+import { PublicAuthRedirect } from "@/components/auth/PublicAuthRedirect";
 import { Button } from "@/components/ui/Button";
 import { createClient } from "@/lib/supabase/client";
 import { checkPasswordRequirements, cn, isValidEmail } from "@/lib/utils";
@@ -104,6 +105,7 @@ export default function SignUpPage() {
       asideTitle="Create your peaceful personal workspace."
       asideSubtitle="Sign up in seconds, verify your email with a quick 6-digit code, and start organizing notes, tasks, events, and reminders."
     >
+      <PublicAuthRedirect />
       <div className="space-y-6">
         <div>
           <h1 className="font-heading text-[26px] sm:text-[28px] font-bold tracking-[-0.025em] text-ink">

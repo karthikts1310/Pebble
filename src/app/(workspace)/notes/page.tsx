@@ -21,8 +21,11 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/Button";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { noteHref } from "@/lib/routes";
 import { useWorkspaceStore } from "@/store/workspace";
 import { NOTE_COLOR_PRESETS } from "@/lib/notes";
+import { loadNotesPrefs, saveNotesPrefs, type NotesPagePrefs } from "@/lib/todos";
 import {
   cn,
   formatDateByPref,
@@ -31,12 +34,16 @@ import {
 } from "@/lib/utils";
 import type { DateFormatOption, TimeFormatOption } from "@/types/database";
 
-type FilterTab = "all" | "pinned";
-type ViewMode = "grid" | "list";
-type SortField = "updated_at" | "created_at";
-type SortDirection = "desc" | "asc";
-
 export default function NotesListPage() {
+  const userId = useWorkspaceStore((s) => s.userId);
+  const hydrated = useWorkspaceStore((s) => s.hydrated);
+  if (!hydrated) {
+    return <div className="text-[14px] text-ink-muted">Loading notes...</div>;
+  }
+  return <NotesListView key={userId ?? "anon"} userId={userId} />;
+}
+
+function NotesListView({ userId }: { userId: string | null }) {
   const router = useRouter();
   const notes = useWorkspaceStore((s) => s.notes);
   const notePages = useWorkspaceStore((s) => s.notePages);
@@ -46,14 +53,20 @@ export default function NotesListPage() {
   const togglePinNote = useWorkspaceStore((s) => s.togglePinNote);
   const deleteNote = useWorkspaceStore((s) => s.deleteNote);
 
+  const [prefs, setPrefs] = useState<NotesPagePrefs>(() => loadNotesPrefs(userId));
+  const { tab, colorFilter, sortField, sortDir, view } = prefs;
+  const updatePrefs = (patch: Partial<NotesPagePrefs>) => {
+    setPrefs((prev) => {
+      const next = { ...prev, ...patch };
+      saveNotesPrefs(userId, next);
+      return next;
+    });
+  };
+
   const [query, setQuery] = useState("");
-  const [tab, setTab] = useState<FilterTab>("all");
-  const [colorFilter, setColorFilter] = useState<string | null>(null);
-  const [sortField, setSortField] = useState<SortField>("updated_at");
-  const [sortDir, setSortDir] = useState<SortDirection>("desc");
-  const [view, setView] = useState<ViewMode>("grid");
   const [sortMenuOpen, setSortMenuOpen] = useState(false);
   const [colorMenuOpen, setColorMenuOpen] = useState(false);
+  const [noteToDelete, setNoteToDelete] = useState<{ id: string; title: string } | null>(null);
 
   const sortMenuRef = useRef<HTMLDivElement | null>(null);
   const colorMenuRef = useRef<HTMLDivElement | null>(null);
@@ -120,7 +133,7 @@ export default function NotesListPage() {
     `${formatDateByPref(iso, datePref, timeZone)}, ${formatTimeByPref(iso, timePref, timeZone)}`;
 
   const handleNew = () => {
-    router.push("/notes/new");
+    router.push(noteHref("new"));
   };
 
   const handleDuplicate = (noteId: string) => {
@@ -139,8 +152,14 @@ export default function NotesListPage() {
   };
 
   const handleDelete = (noteId: string, title: string) => {
-    deleteNote(noteId);
-    toast.success(`Deleted "${title || "Untitled"}"`);
+    setNoteToDelete({ id: noteId, title });
+  };
+
+  const handleConfirmDeleteNote = () => {
+    if (!noteToDelete) return;
+    deleteNote(noteToDelete.id);
+    toast.success(`Deleted "${noteToDelete.title}"`);
+    setNoteToDelete(null);
   };
 
   const hasFilters = Boolean(query.trim() || tab !== "all" || colorFilter);
@@ -190,7 +209,7 @@ export default function NotesListPage() {
           <div className="inline-flex shrink-0 rounded-[10px] border border-hairline bg-surface p-0.5">
             <button
               type="button"
-              onClick={() => setTab("all")}
+              onClick={() => updatePrefs({ tab: "all" })}
               className={cn(
                 "rounded-[8px] px-2.5 sm:px-3 py-1 font-heading text-[12.5px] font-semibold transition-colors cursor-pointer",
                 tab === "all" ? "bg-selected text-brand" : "text-ink-secondary hover:text-ink"
@@ -200,7 +219,7 @@ export default function NotesListPage() {
             </button>
             <button
               type="button"
-              onClick={() => setTab("pinned")}
+              onClick={() => updatePrefs({ tab: "pinned" })}
               className={cn(
                 "rounded-[8px] px-2.5 sm:px-3 py-1 font-heading text-[12.5px] font-semibold transition-colors cursor-pointer",
                 tab === "pinned" ? "bg-selected text-brand" : "text-ink-secondary hover:text-ink"
@@ -254,7 +273,7 @@ export default function NotesListPage() {
                     key={opt.key}
                     type="button"
                     role="menuitem"
-                    onClick={() => setSortField(opt.key)}
+                    onClick={() => updatePrefs({ sortField: opt.key })}
                     className={cn(
                       "flex w-full items-center justify-between rounded-[8px] px-2.5 py-2 text-[13px] font-medium transition-colors cursor-pointer",
                       sortField === opt.key ? "bg-selected text-brand" : "text-ink hover:bg-subtle"
@@ -281,7 +300,7 @@ export default function NotesListPage() {
                       type="button"
                       role="menuitem"
                       onClick={() => {
-                        setSortDir(opt.key);
+                        updatePrefs({ sortDir: opt.key });
                         setSortMenuOpen(false);
                       }}
                       className={cn(
@@ -342,7 +361,7 @@ export default function NotesListPage() {
                   type="button"
                   role="menuitem"
                   onClick={() => {
-                    setColorFilter(null);
+                    updatePrefs({ colorFilter: null });
                     setColorMenuOpen(false);
                   }}
                   className={cn(
@@ -361,7 +380,7 @@ export default function NotesListPage() {
                       type="button"
                       role="menuitem"
                       onClick={() => {
-                        setColorFilter(active ? null : c.hex);
+                        updatePrefs({ colorFilter: active ? null : c.hex });
                         setColorMenuOpen(false);
                       }}
                       className={cn(
@@ -390,7 +409,7 @@ export default function NotesListPage() {
               type="button"
               aria-label="Grid view"
               title="Grid view"
-              onClick={() => setView("grid")}
+              onClick={() => updatePrefs({ view: "grid" })}
               className={cn(
                 "inline-flex h-7 w-7 items-center justify-center rounded-[7px] cursor-pointer",
                 view === "grid" ? "bg-selected text-brand" : "text-ink-muted hover:text-ink"
@@ -402,7 +421,7 @@ export default function NotesListPage() {
               type="button"
               aria-label="List view"
               title="List view"
-              onClick={() => setView("list")}
+              onClick={() => updatePrefs({ view: "list" })}
               className={cn(
                 "inline-flex h-7 w-7 items-center justify-center rounded-[7px] cursor-pointer",
                 view === "list" ? "bg-selected text-brand" : "text-ink-muted hover:text-ink"
@@ -420,7 +439,7 @@ export default function NotesListPage() {
           <span className="text-ink-muted">Showing:</span>
           <button
             type="button"
-            onClick={() => setColorFilter(null)}
+            onClick={() => updatePrefs({ colorFilter: null })}
             className="inline-flex items-center gap-1.5 rounded-full border border-hairline bg-surface px-2.5 py-0.5 font-medium text-ink hover:bg-subtle cursor-pointer"
           >
             <span
@@ -462,8 +481,7 @@ export default function NotesListPage() {
               size="sm"
               onClick={() => {
                 setQuery("");
-                setTab("all");
-                setColorFilter(null);
+                updatePrefs({ tab: "all", colorFilter: null });
               }}
             >
               Clear filters
@@ -491,11 +509,11 @@ export default function NotesListPage() {
             return (
               <div
                 key={note.id}
-                onClick={() => router.push(`/notes/${note.id}`)}
+                onClick={() => router.push(noteHref(note.id))}
                 role="button"
                 tabIndex={0}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter") router.push(`/notes/${note.id}`);
+                  if (e.key === "Enter") router.push(noteHref(note.id));
                 }}
                 className="group relative overflow-hidden rounded-[18px] border border-hairline bg-surface p-5 transition-all hover:border-border-strong hover:shadow-soft cursor-pointer flex flex-col"
               >
@@ -606,11 +624,11 @@ export default function NotesListPage() {
             return (
               <div
                 key={note.id}
-                onClick={() => router.push(`/notes/${note.id}`)}
+                onClick={() => router.push(noteHref(note.id))}
                 role="button"
                 tabIndex={0}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter") router.push(`/notes/${note.id}`);
+                  if (e.key === "Enter") router.push(noteHref(note.id));
                 }}
                 className="flex items-center gap-3.5 px-4 py-3.5 transition-colors hover:bg-canvas/70 cursor-pointer"
               >
@@ -663,6 +681,19 @@ export default function NotesListPage() {
           })}
         </div>
       )}
+
+      <ConfirmDialog
+        open={Boolean(noteToDelete)}
+        title="Delete this note?"
+        description={
+          noteToDelete
+            ? `Are you sure you want to delete "${noteToDelete.title}" and all of its pages? This action cannot be undone.`
+            : ""
+        }
+        confirmLabel="Delete note"
+        onConfirm={handleConfirmDeleteNote}
+        onCancel={() => setNoteToDelete(null)}
+      />
     </div>
   );
 }

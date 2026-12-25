@@ -7,9 +7,7 @@ import {
   AlarmClock,
   ArrowRight,
   Bell,
-  CalendarClock,
   CalendarDays,
-  Check,
   CheckCircle2,
   CheckSquare,
   ChevronDown,
@@ -19,12 +17,13 @@ import {
   Plus,
   Sparkles,
   Sun,
-  Trash2,
   X,
 } from "lucide-react";
-import { toast } from "sonner";
 import { QuickCaptureBar } from "@/components/home/QuickCaptureBar";
+import { TodoEditorModal } from "@/components/todos/TodoEditorModal";
+import { TodoItemRow } from "@/components/todos/TodoItemRow";
 import { Button } from "@/components/ui/Button";
+import { noteHref } from "@/lib/routes";
 import { useWorkspaceStore } from "@/store/workspace";
 import {
   cn,
@@ -40,13 +39,7 @@ import {
   isOverdueInTz,
   isSameDayInTz,
 } from "@/lib/utils";
-import type { TimeFormatOption } from "@/types/database";
-
-const PRIORITY_STYLE: Record<number, { label: string; color: string; bg: string }> = {
-  3: { label: "High", color: "#E11D48", bg: "#FFF1F2" },
-  2: { label: "Med", color: "#D97706", bg: "#FFFBEB" },
-  1: { label: "Low", color: "#0EA5E9", bg: "#F0F9FF" },
-};
+import type { TimeFormatOption, Todo } from "@/types/database";
 
 export default function HomeDashboardPage() {
   const router = useRouter();
@@ -60,14 +53,12 @@ export default function HomeDashboardPage() {
   const calendarEvents = useWorkspaceStore((s) => s.calendarEvents);
 
   const updateProfile = useWorkspaceStore((s) => s.updateProfile);
-  const toggleTodo = useWorkspaceStore((s) => s.toggleTodo);
-  const updateTodo = useWorkspaceStore((s) => s.updateTodo);
-  const deleteTodo = useWorkspaceStore((s) => s.deleteTodo);
   const togglePinNote = useWorkspaceStore((s) => s.togglePinNote);
   const toggleAlarm = useWorkspaceStore((s) => s.toggleAlarm);
   const openQuickCapture = useWorkspaceStore((s) => s.openQuickCapture);
 
   const [showCompleted, setShowCompleted] = useState(false);
+  const [editingTodo, setEditingTodo] = useState<Todo | null>(null);
 
   const timeZone = profile?.timezone || undefined;
   const timeFormat = (profile?.time_format ?? "12h") as TimeFormatOption;
@@ -81,7 +72,9 @@ export default function HomeDashboardPage() {
       .filter(
         (t) =>
           !t.is_completed &&
-          (!t.due_at || isSameDayInTz(t.due_at, today, timeZone) || isOverdueInTz(t.due_at, timeZone))
+          (!t.due_at ||
+            isSameDayInTz(t.due_at, today, timeZone) ||
+            isOverdueInTz(t.due_at, timeZone, t.has_time))
       )
       .sort((a, b) => {
         if (b.priority !== a.priority) return b.priority - a.priority;
@@ -178,15 +171,8 @@ export default function HomeDashboardPage() {
       .slice(0, 4);
   }, [alarms]);
 
-  const rescheduleTomorrow = (id: string) => {
-    const tomorrow = new Date();
-    tomorrow.setDate(tomorrow.getDate() + 1);
-    updateTodo(id, { due_at: tomorrow.toISOString() });
-    toast.success("Moved to tomorrow");
-  };
-
   const handleCreateFirstNote = () => {
-    router.push("/notes/new");
+    router.push(noteHref("new"));
   };
 
   if (!hydrated) {
@@ -374,78 +360,15 @@ export default function HomeDashboardPage() {
                 </Button>
               </div>
             ) : (
-              <div className="space-y-1.5">
-                {pendingTodayTodos.slice(0, 5).map((todo) => {
-                  const pStyle = PRIORITY_STYLE[todo.priority];
-                  const overdue = todo.due_at ? isOverdueInTz(todo.due_at, timeZone) : false;
-                  return (
-                    <div
-                      key={todo.id}
-                      className="group flex items-center gap-3 rounded-[12px] border border-transparent px-2.5 py-2.5 transition-colors hover:border-hairline hover:bg-canvas"
-                    >
-                      <button
-                        type="button"
-                        onClick={() => toggleTodo(todo.id)}
-                        aria-label={`Mark "${todo.title}" as completed`}
-                        className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-[6px] border-[1.5px] border-border-strong bg-surface text-white hover:border-brand transition-colors cursor-pointer"
-                      />
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-[14px] font-medium text-ink">
-                          {todo.title}
-                        </p>
-                        <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11.5px]">
-                          {todo.due_at && (
-                            <span
-                              className={cn(
-                                "font-mono tabular-nums",
-                                overdue ? "text-[#E11D48] font-medium" : "text-ink-muted"
-                              )}
-                            >
-                              {overdue
-                                ? "Overdue"
-                                : todo.has_time
-                                ? formatTimeByPref(todo.due_at, timeFormat, timeZone)
-                                : "Today"}
-                            </span>
-                          )}
-                          {pStyle && (
-                            <span
-                              className="rounded-full px-1.5 py-0.5 text-[10.5px] font-semibold"
-                              style={{ backgroundColor: pStyle.bg, color: pStyle.color }}
-                            >
-                              {pStyle.label}
-                            </span>
-                          )}
-                          {todo.note_page_id && (
-                            <span className="inline-flex items-center gap-1 text-ink-muted">
-                              <FileText className="h-3 w-3" /> Linked note
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-1 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
-                        <button
-                          type="button"
-                          onClick={() => rescheduleTomorrow(todo.id)}
-                          title="Move to tomorrow"
-                          aria-label="Reschedule to tomorrow"
-                          className="inline-flex h-7 w-7 items-center justify-center rounded-[7px] text-ink-muted hover:bg-subtle hover:text-brand cursor-pointer"
-                        >
-                          <CalendarClock className="h-3.5 w-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => deleteTodo(todo.id)}
-                          title="Delete task"
-                          aria-label="Delete task"
-                          className="inline-flex h-7 w-7 items-center justify-center rounded-[7px] text-ink-muted hover:bg-[#FFF1F2] hover:text-[#E11D48] cursor-pointer"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
+              <div className="space-y-1">
+                {pendingTodayTodos.slice(0, 5).map((todo) => (
+                  <TodoItemRow
+                    key={todo.id}
+                    todo={todo}
+                    compact
+                    onEdit={(t) => setEditingTodo(t)}
+                  />
+                ))}
 
                 {pendingTodayTodos.length > 5 && (
                   <Link
@@ -474,22 +397,12 @@ export default function HomeDashboardPage() {
                     {showCompleted && (
                       <div className="mt-1.5 space-y-1">
                         {completedTodayTodos.map((todo) => (
-                          <div
+                          <TodoItemRow
                             key={todo.id}
-                            className="flex items-center gap-3 rounded-[10px] px-2.5 py-2"
-                          >
-                            <button
-                              type="button"
-                              onClick={() => toggleTodo(todo.id)}
-                              aria-label={`Mark "${todo.title}" as incomplete`}
-                              className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-[6px] bg-[#12B76A] text-white cursor-pointer"
-                            >
-                              <Check className="h-3 w-3 stroke-[3]" />
-                            </button>
-                            <span className="truncate text-[13.5px] text-ink-muted line-through">
-                              {todo.title}
-                            </span>
-                          </div>
+                            todo={todo}
+                            compact
+                            onEdit={(t) => setEditingTodo(t)}
+                          />
                         ))}
                       </div>
                     )}
@@ -547,11 +460,11 @@ export default function HomeDashboardPage() {
                   return (
                     <div
                       key={note.id}
-                      onClick={() => router.push(`/notes/${note.id}`)}
+                      onClick={() => router.push(noteHref(note.id))}
                       role="button"
                       tabIndex={0}
                       onKeyDown={(e) => {
-                        if (e.key === "Enter") router.push(`/notes/${note.id}`);
+                        if (e.key === "Enter") router.push(noteHref(note.id));
                       }}
                       className="group relative min-w-[230px] sm:min-w-0 snap-start rounded-[14px] border border-hairline bg-canvas p-4 transition-all hover:border-border-strong hover:bg-surface hover:shadow-soft cursor-pointer"
                     >
@@ -755,6 +668,13 @@ export default function HomeDashboardPage() {
           </section>
         </div>
       </div>
+
+      <TodoEditorModal
+        open={Boolean(editingTodo)}
+        todo={editingTodo}
+        mode="edit"
+        onClose={() => setEditingTodo(null)}
+      />
     </div>
   );
 }
