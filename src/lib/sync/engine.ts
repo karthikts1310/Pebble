@@ -85,10 +85,37 @@ async function executeSync(userId: string): Promise<SyncResult> {
     const remainingQueue = await db.sync_queue.where("user_id").equals(userId).toArray();
     const pendingKeys = new Set(remainingQueue.map((q) => q.id));
 
-    // 2. Pull incremental deltas from Supabase
+    // 2. Pull incremental deltas from Supabase.
+    //    If local workspace tables are empty (e.g. fresh cache or interrupted sign-out),
+    //    force a full pull (since = null) so existing cloud data is never skipped.
     const metaKey = `last_synced_at:${userId}`;
-    const lastMeta = await db.meta.get(metaKey);
-    const since = lastMeta?.value ?? null;
+    const [
+      lastMeta,
+      localProfile,
+      localNotesCount,
+      localPagesCount,
+      localGroupsCount,
+      localTodosCount,
+      localAlarmsCount,
+      localEventsCount,
+    ] = await Promise.all([
+      db.meta.get(metaKey),
+      db.profiles.get(userId),
+      db.notes.where("user_id").equals(userId).count(),
+      db.note_pages.where("user_id").equals(userId).count(),
+      db.todo_groups.where("user_id").equals(userId).count(),
+      db.todos.where("user_id").equals(userId).count(),
+      db.alarms.where("user_id").equals(userId).count(),
+      db.calendar_events.where("user_id").equals(userId).count(),
+    ]);
+    const hasLocalWorkspaceData =
+      localNotesCount > 0 ||
+      localPagesCount > 0 ||
+      localGroupsCount > 0 ||
+      localTodosCount > 0 ||
+      localAlarmsCount > 0 ||
+      localEventsCount > 0;
+    const since = hasLocalWorkspaceData ? lastMeta?.value ?? null : null;
     const syncTimestamp = new Date().toISOString();
 
     const safeMerge = async <T extends { id: string; updated_at: string }>(
@@ -114,7 +141,8 @@ async function executeSync(userId: string): Promise<SyncResult> {
 
     const pullProfiles = async () => {
       const q = supabase.from("profiles").select("*").eq("id", userId);
-      const { data, error } = await (since ? q.gt("updated_at", since) : q);
+      const profileSince = localProfile ? since : null;
+      const { data, error } = await (profileSince ? q.gt("updated_at", profileSince) : q);
       if (error) throw error;
       if (data?.length) await safeMerge<Profile>("profiles", data as Profile[]);
     };

@@ -14,9 +14,9 @@ export function AuthShell({
   asideSubtitle = "Instant notes, organized tasks, a clear monthly calendar, and dependable reminders — all light, fast, and built for you.",
 }: AuthShellProps) {
   return (
-    <div className="min-h-dvh bg-canvas md:bg-surface flex flex-col">
+    <div className="min-h-dvh bg-canvas md:bg-surface flex flex-col pt-[var(--pebble-safe-top)] pb-[var(--pebble-safe-bottom)]">
       {/* Mobile / compact top brand bar */}
-      <header className="flex md:hidden items-center justify-between px-5 pt-6 pb-2">
+      <header className="flex md:hidden items-center justify-between px-5 pt-4 pb-2">
         <PebbleLogo size={30} href="/" />
       </header>
 

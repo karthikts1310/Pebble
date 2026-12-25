@@ -19,6 +19,7 @@ import {
 import { toast } from "sonner";
 import { PasswordField } from "@/components/auth/PasswordField";
 import { Button } from "@/components/ui/Button";
+import { clearPersistedAuthIdentity, signOutSafely } from "@/lib/auth-persistence";
 import { clearUserLocalData } from "@/lib/db/dexie";
 import {
   cancelAllNativeAlarms,
@@ -141,8 +142,7 @@ export default function SettingsPage() {
 
   const handleSignOut = async () => {
     await cancelAllNativeAlarms();
-    const supabase = createClient();
-    await supabase.auth.signOut();
+    await signOutSafely();
     if (userId) await clearUserLocalData(userId);
     resetWorkspace();
     router.replace("/");
@@ -171,6 +171,7 @@ export default function SettingsPage() {
         );
         return;
       }
+      clearPersistedAuthIdentity();
       if (userId) await clearUserLocalData(userId);
       resetWorkspace();
       toast.success("Account deleted");
@@ -601,7 +602,7 @@ export default function SettingsPage() {
       {/* Delete Confirmation Modal */}
       {deleteOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-[#14121F]/35 backdrop-blur-[2px] p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#14121F]/35 backdrop-blur-[2px] p-4 pt-[max(1rem,var(--pebble-safe-top))]"
           onClick={() => setDeleteOpen(false)}
           role="dialog"
           aria-modal="true"

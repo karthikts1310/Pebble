@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { motion } from "framer-motion";
 import {
   AlarmClock,
@@ -15,6 +16,7 @@ import {
   Pencil,
   Repeat,
   Trash2,
+  X,
 } from "lucide-react";
 import { toast } from "sonner";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
@@ -77,11 +79,18 @@ export function TodoItemRow({
   const deleteTodo = useWorkspaceStore((s) => s.deleteTodo);
 
   const [rescheduleOpen, setRescheduleOpen] = useState(false);
+  const [reschedulePos, setReschedulePos] = useState<{
+    top?: number;
+    bottom?: number;
+    right: number;
+    maxHeight: number;
+  } | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [swipeX, setSwipeX] = useState(0);
 
-  const rescheduleRef = useRef<HTMLDivElement | null>(null);
+  const rescheduleBtnRef = useRef<HTMLButtonElement | null>(null);
+  const rescheduleMenuRef = useRef<HTMLDivElement | null>(null);
   const mobileMenuRef = useRef<HTMLDivElement | null>(null);
   const touchStartRef = useRef<{ x: number; y: number; swiping: boolean } | null>(null);
 
@@ -109,11 +118,53 @@ export function TodoItemRow({
     tz
   )}`;
 
+  const computeReschedulePos = () => {
+    const btn = rescheduleBtnRef.current;
+    if (!btn) return null;
+    const rect = btn.getBoundingClientRect();
+    const spaceBelow = window.innerHeight - rect.bottom - 12;
+    const spaceAbove = rect.top - 12;
+    const openUpward = spaceBelow < 260 && spaceAbove > spaceBelow;
+    const right = Math.max(12, window.innerWidth - rect.right);
+
+    if (openUpward) {
+      return {
+        bottom: window.innerHeight - rect.top + 6,
+        right,
+        maxHeight: Math.max(140, Math.min(340, spaceAbove)),
+      };
+    }
+    return {
+      top: rect.bottom + 6,
+      right,
+      maxHeight: Math.max(140, Math.min(340, spaceBelow)),
+    };
+  };
+
+  useEffect(() => {
+    if (!rescheduleOpen) return;
+
+    const updatePosition = () => {
+      const next = computeReschedulePos();
+      if (next) setReschedulePos(next);
+    };
+
+    window.addEventListener("resize", updatePosition);
+    window.addEventListener("scroll", updatePosition, true);
+    return () => {
+      window.removeEventListener("resize", updatePosition);
+      window.removeEventListener("scroll", updatePosition, true);
+    };
+  }, [rescheduleOpen]);
+
   useEffect(() => {
     if (!rescheduleOpen && !mobileMenuOpen) return;
     const onDown = (e: MouseEvent) => {
       const target = e.target as Node;
-      if (rescheduleRef.current && !rescheduleRef.current.contains(target)) {
+      const clickedReschedule =
+        (rescheduleBtnRef.current && rescheduleBtnRef.current.contains(target)) ||
+        (rescheduleMenuRef.current && rescheduleMenuRef.current.contains(target));
+      if (!clickedReschedule) {
         setRescheduleOpen(false);
       }
       if (mobileMenuRef.current && !mobileMenuRef.current.contains(target)) {
@@ -229,11 +280,7 @@ export function TodoItemRow({
         .join(" · ")
     : null;
 
-  const dueLabelWithHint = dueDisplay
-    ? isOverdue && !showBucketLabel
-      ? `Overdue · Due: ${dueDisplay}`
-      : `Due: ${dueDisplay}`
-    : null;
+  const dueLabelWithHint = dueDisplay ? `Due: ${dueDisplay}` : null;
 
   const checkboxNode = (
     <motion.button
@@ -355,8 +402,8 @@ export function TodoItemRow({
 
   const actionsNode = (
     <div className="flex items-center shrink-0">
-      {/* Mobile single ⋮ overflow button (frees horizontal width on phones) */}
-      <div className="relative sm:hidden" ref={mobileMenuRef}>
+      {/* Mobile single ⋮ overflow button (opens viewport-safe bottom sheet) */}
+      <div className="relative sm:hidden">
         <button
           type="button"
           onClick={(e) => {
@@ -364,50 +411,82 @@ export function TodoItemRow({
             setMobileMenuOpen((v) => !v);
           }}
           aria-label="Task actions"
+          aria-expanded={mobileMenuOpen}
           className="inline-flex h-8 w-8 items-center justify-center rounded-[8px] text-ink-muted hover:bg-subtle hover:text-ink cursor-pointer"
         >
           <MoreVertical className="h-4 w-4" />
         </button>
 
-        {mobileMenuOpen && (
-          <div
-            role="menu"
-            onClick={(e) => e.stopPropagation()}
-            className="absolute right-0 top-[calc(100%+4px)] z-30 w-48 rounded-[13px] border border-hairline bg-surface p-1.5 shadow-pebble space-y-0.5"
-          >
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => {
+        {mobileMenuOpen &&
+          typeof document !== "undefined" &&
+          createPortal(
+            <div
+              className="fixed inset-0 z-50 flex items-end justify-center bg-[#14121F]/35 backdrop-blur-[2px] pt-[var(--pebble-safe-top)] sm:hidden"
+              onClick={(e) => {
+                e.stopPropagation();
                 setMobileMenuOpen(false);
-                onEdit(todo);
               }}
-              className="flex w-full items-center gap-2 rounded-[8px] px-2.5 py-2 text-[13px] font-medium text-ink hover:bg-subtle cursor-pointer"
+              role="dialog"
+              aria-modal="true"
+              aria-label={`Options for ${todo.title}`}
             >
-              <Pencil className="h-3.5 w-3.5 text-ink-secondary" />
-              Edit task
-            </button>
-            {(!todo.is_completed || todoGroups.length > 0) && (
-              <>
-                <div className="my-1 border-t border-hairline" />
-                {renderMoveMenuItems()}
-              </>
-            )}
-            <div className="my-1 border-t border-hairline" />
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => {
-                setMobileMenuOpen(false);
-                setConfirmDeleteOpen(true);
-              }}
-              className="flex w-full items-center gap-2 rounded-[8px] px-2.5 py-2 text-[13px] font-medium text-[#E11D48] hover:bg-[#FFF1F2] cursor-pointer"
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-              Delete task
-            </button>
-          </div>
-        )}
+              <div
+                ref={mobileMenuRef}
+                role="menu"
+                onClick={(e) => e.stopPropagation()}
+                className="w-full rounded-t-[22px] border-t border-hairline bg-surface shadow-pebble overflow-hidden flex flex-col max-h-[75dvh]"
+              >
+                <div className="flex items-center justify-between gap-3 px-4 py-3.5 border-b border-hairline/70 shrink-0">
+                  <p className="truncate font-heading text-[14.5px] font-bold text-ink">
+                    {todo.title}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setMobileMenuOpen(false)}
+                    aria-label="Close options"
+                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] text-ink-muted hover:bg-subtle hover:text-ink cursor-pointer"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+
+                <div className="overflow-y-auto overscroll-contain p-2 space-y-0.5 pb-[max(1rem,var(--pebble-safe-bottom))]">
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      onEdit(todo);
+                    }}
+                    className="flex w-full items-center gap-2.5 rounded-[10px] px-3 py-2.5 text-[14px] font-medium text-ink hover:bg-subtle cursor-pointer"
+                  >
+                    <Pencil className="h-4 w-4 text-ink-secondary" />
+                    Edit task
+                  </button>
+                  {(!todo.is_completed || todoGroups.length > 0) && (
+                    <>
+                      <div className="my-1 border-t border-hairline" />
+                      {renderMoveMenuItems()}
+                    </>
+                  )}
+                  <div className="my-1 border-t border-hairline" />
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      setConfirmDeleteOpen(true);
+                    }}
+                    className="flex w-full items-center gap-2.5 rounded-[10px] px-3 py-2.5 text-[14px] font-medium text-[#E11D48] hover:bg-[#FFF1F2] cursor-pointer"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                    Delete task
+                  </button>
+                </div>
+              </div>
+            </div>,
+            document.body
+          )}
       </div>
 
       {/* Desktop hover-reveal icon bar */}
@@ -420,29 +499,48 @@ export function TodoItemRow({
         )}
       >
         {(!todo.is_completed || todoGroups.length > 0) && (
-          <div className="relative" ref={rescheduleRef}>
+          <div className="relative">
             <button
+              ref={rescheduleBtnRef}
               type="button"
               onClick={(e) => {
                 e.stopPropagation();
-                setRescheduleOpen((v) => !v);
+                if (rescheduleOpen) {
+                  setRescheduleOpen(false);
+                } else {
+                  setReschedulePos(computeReschedulePos());
+                  setRescheduleOpen(true);
+                }
               }}
               aria-label="Reschedule or move task"
+              aria-expanded={rescheduleOpen}
               title="Reschedule / Move"
               className="inline-flex h-8 w-8 items-center justify-center rounded-[8px] text-ink-muted hover:bg-subtle hover:text-brand cursor-pointer"
             >
               <CalendarClock className="h-3.5 w-3.5" />
             </button>
 
-            {rescheduleOpen && (
-              <div
-                role="menu"
-                onClick={(e) => e.stopPropagation()}
-                className="absolute right-0 top-[calc(100%+4px)] z-30 w-44 rounded-[12px] border border-hairline bg-surface p-1 shadow-pebble space-y-0.5"
-              >
-                {renderMoveMenuItems()}
-              </div>
-            )}
+            {rescheduleOpen &&
+              reschedulePos &&
+              typeof document !== "undefined" &&
+              createPortal(
+                <div
+                  ref={rescheduleMenuRef}
+                  role="menu"
+                  onClick={(e) => e.stopPropagation()}
+                  style={{
+                    position: "fixed",
+                    top: reschedulePos.top,
+                    bottom: reschedulePos.bottom,
+                    right: reschedulePos.right,
+                    maxHeight: reschedulePos.maxHeight,
+                  }}
+                  className="z-50 w-48 overflow-y-auto overscroll-contain rounded-[12px] border border-hairline bg-surface p-1 shadow-pebble space-y-0.5"
+                >
+                  {renderMoveMenuItems()}
+                </div>,
+                document.body
+              )}
           </div>
         )}
 
@@ -500,7 +598,7 @@ export function TodoItemRow({
         {showDue && dueLabelWithHint && (
           <span
             className={cn(
-              "inline-flex items-center gap-1 font-mono tabular-nums",
+              "inline-flex items-center gap-1 whitespace-nowrap tabular-nums",
               isOverdue ? "font-semibold text-[#E11D48]" : "text-ink-secondary"
             )}
           >
@@ -753,7 +851,7 @@ export function TodoItemRow({
               >
                 {todo.title}
               </p>
-              {showBucketLabel && (
+              {(showBucketLabel || isOverdue) && (
                 <span
                   className="inline-flex items-center rounded-[6px] border px-1.5 py-0.5 font-heading text-[10.5px] font-semibold leading-none"
                   style={{

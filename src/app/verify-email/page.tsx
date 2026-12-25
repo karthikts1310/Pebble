@@ -9,6 +9,7 @@ import { AuthShell } from "@/components/auth/AuthShell";
 import { OtpInput } from "@/components/auth/OtpInput";
 import { PublicAuthRedirect } from "@/components/auth/PublicAuthRedirect";
 import { Button } from "@/components/ui/Button";
+import { identityFromUser, savePersistedAuthIdentity } from "@/lib/auth-persistence";
 import { createClient } from "@/lib/supabase/client";
 import { getBrowserTimezone, maskEmail } from "@/lib/utils";
 
@@ -76,6 +77,7 @@ function VerifyEmailContent() {
 
         // Ensure initial profile row has the user's detected timezone and name
         if (data.user) {
+          savePersistedAuthIdentity(identityFromUser(data.user));
           let pendingName = "";
           try {
             pendingName = window.sessionStorage.getItem("pebble_pending_name") || "";
@@ -250,7 +252,7 @@ export default function VerifyEmailPage() {
   return (
     <Suspense
       fallback={
-        <div className="min-h-dvh flex items-center justify-center bg-canvas text-ink-muted text-[14px]">
+        <div className="min-h-dvh flex items-center justify-center bg-canvas text-ink-muted text-[14px] pt-[var(--pebble-safe-top)] pb-[var(--pebble-safe-bottom)]">
           Loading verification...
         </div>
       }

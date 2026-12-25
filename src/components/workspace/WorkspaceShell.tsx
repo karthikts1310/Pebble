@@ -30,6 +30,7 @@ import { QuickCaptureModal } from "@/components/workspace/QuickCaptureModal";
 import { HelpModal } from "@/components/workspace/HelpModal";
 import { ReminderEngine } from "@/components/workspace/ReminderEngine";
 import { clearUserLocalData } from "@/lib/db/dexie";
+import { signOutSafely } from "@/lib/auth-persistence";
 import { cancelAllNativeAlarms } from "@/lib/native-alarms";
 import { noteHref } from "@/lib/routes";
 import { createClient } from "@/lib/supabase/client";
@@ -106,7 +107,12 @@ export function WorkspaceShell({
       }
     }, AUTO_SYNC_INTERVAL_MS);
 
-    const onOnline = () => void syncNow();
+    const onOnline = () => {
+      void createClient()
+        .auth.getSession()
+        .catch(() => undefined)
+        .finally(() => void syncNow());
+    };
     const onOffline = () => useWorkspaceStore.setState({ syncStatus: "offline" });
     const onSwMessage = (event: MessageEvent) => {
       if (event.data && event.data.type === "pebble-sync-now") {
@@ -180,8 +186,7 @@ export function WorkspaceShell({
 
   const handleSignOut = async () => {
     await cancelAllNativeAlarms();
-    const supabase = createClient();
-    await supabase.auth.signOut();
+    await signOutSafely();
     await clearUserLocalData(userId);
     resetWorkspace();
     router.replace("/");
@@ -422,7 +427,7 @@ export function WorkspaceShell({
       {/* Desktop Left Sidebar */}
       <aside
         className={cn(
-          "hidden lg:flex flex-col shrink-0 border-r border-hairline bg-surface sticky top-0 h-dvh transition-[width] duration-200",
+          "hidden lg:flex flex-col shrink-0 border-r border-hairline bg-surface sticky top-0 h-dvh pt-[var(--pebble-safe-top)] transition-[width] duration-200",
           sidebarCollapsed ? "w-[72px]" : "w-[260px]"
         )}
       >
@@ -436,7 +441,7 @@ export function WorkspaceShell({
           onClick={() => setMobileSidebarOpen(false)}
         >
           <aside
-            className="w-[272px] max-w-[85vw] h-full bg-surface border-r border-hairline shadow-pebble"
+            className="w-[272px] max-w-[85vw] h-full bg-surface border-r border-hairline shadow-pebble pt-[var(--pebble-safe-top)] pb-[var(--pebble-safe-bottom)]"
             onClick={(e) => e.stopPropagation()}
           >
             {renderSidebarContent(false, () => setMobileSidebarOpen(false))}
@@ -447,7 +452,8 @@ export function WorkspaceShell({
       {/* Main Content Area */}
       <div className="flex min-w-0 flex-1 flex-col">
         {/* Top Header */}
-        <header className="sticky top-0 z-30 flex h-[56px] lg:h-[60px] items-center justify-between gap-3 border-b border-hairline bg-surface/90 backdrop-blur-md px-3.5 sm:px-6">
+        <header className="sticky top-0 z-30 border-b border-hairline bg-surface/90 backdrop-blur-md pt-[var(--pebble-safe-top)]">
+          <div className="flex h-[56px] lg:h-[60px] items-center justify-between gap-3 px-3.5 sm:px-6">
           <div className="flex min-w-0 items-center gap-2.5">
             {/* Tablet drawer trigger */}
             <button
@@ -587,10 +593,11 @@ export function WorkspaceShell({
               )}
             </div>
           </div>
+          </div>
         </header>
 
         {/* Page body */}
-        <main className="flex-1 min-w-0 px-4 sm:px-6 lg:px-8 py-5 sm:py-6 pb-[calc(86px+env(safe-area-inset-bottom))] md:pb-8">
+        <main className="flex-1 min-w-0 px-4 sm:px-6 lg:px-8 py-5 sm:py-6 pb-[calc(86px+var(--pebble-safe-bottom))] md:pb-8">
           <div className="mx-auto w-full max-w-[1160px]">{children}</div>
         </main>
       </div>
@@ -653,7 +660,7 @@ export function WorkspaceShell({
       {/* Mobile Safe-Area Bottom Navigation */}
       <nav
         aria-label="Mobile navigation"
-        className="md:hidden fixed inset-x-0 bottom-0 z-30 border-t border-hairline bg-surface/95 backdrop-blur-md pb-[env(safe-area-inset-bottom)]"
+        className="md:hidden fixed inset-x-0 bottom-0 z-30 border-t border-hairline bg-surface/95 backdrop-blur-md pb-[var(--pebble-safe-bottom)]"
       >
         <div className="grid grid-cols-5 h-[62px]">
           {PRIMARY_NAV.map((item) => {

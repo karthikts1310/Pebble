@@ -124,7 +124,7 @@ function GlobalSearchDialog() {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-[#14121F]/30 backdrop-blur-[2px] px-4 pt-[12vh]"
+      className="fixed inset-0 z-50 flex items-start justify-center bg-[#14121F]/30 backdrop-blur-[2px] px-4 pt-[calc(12vh+var(--pebble-safe-top))]"
       onClick={() => setOpen(false)}
       role="dialog"
       aria-modal="true"

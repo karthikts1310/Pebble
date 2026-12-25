@@ -692,6 +692,8 @@ export function NoteDetailClient({ noteId }: { noteId: string }) {
               pageId={isDraft ? "draft" : activePage?.id ?? "draft"}
               initialJson={isDraft ? {} : activePage?.content_json}
               initialText={isDraft ? "" : activePage?.content_text ?? ""}
+              linkedTodos={isDraft ? [] : linkedTodos}
+              onToggleLinkedTodo={(todoId) => toggleTodo(todoId)}
               getContentRef={getContentRef}
               onDirtyChange={setEditorDirty}
               onSave={(json: NonNullable<Json>, text: string) => {

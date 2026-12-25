@@ -4,34 +4,31 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { PebbleLogo } from "@/components/brand/PebbleLogo";
 import { WorkspaceShell } from "@/components/workspace/WorkspaceShell";
+import {
+  clearPersistedAuthIdentity,
+  identityFromUser,
+  loadPersistedAuthIdentity,
+  resolveClientAuthIdentity,
+  savePersistedAuthIdentity,
+  type PersistedAuthIdentity,
+} from "@/lib/auth-persistence";
+import { isCapacitorBuild } from "@/lib/routes";
 import { createClient } from "@/lib/supabase/client";
-
-interface SessionIdentity {
-  userId: string;
-  userEmail: string | null;
-  fallbackFullName: string;
-}
 
 export function WorkspaceGate({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
-  const [identity, setIdentity] = useState<SessionIdentity | null>(null);
+  const [identity, setIdentity] = useState<PersistedAuthIdentity | null>(null);
   const [checked, setChecked] = useState(false);
 
   useEffect(() => {
     let mounted = true;
     const supabase = createClient();
 
-    void supabase.auth.getSession().then(({ data }) => {
+    void resolveClientAuthIdentity().then((resolved) => {
       if (!mounted) return;
-      const user = data.session?.user;
-      if (user) {
-        const meta = user.user_metadata as Record<string, unknown> | undefined;
-        setIdentity({
-          userId: user.id,
-          userEmail: user.email ?? null,
-          fallbackFullName: typeof meta?.full_name === "string" ? meta.full_name : "",
-        });
+      if (resolved) {
+        setIdentity(resolved);
       } else {
         setIdentity(null);
         router.replace(`/signin?next=${encodeURIComponent(pathname || "/home")}`);
@@ -41,20 +38,28 @@ export function WorkspaceGate({ children }: { children: React.ReactNode }) {
 
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, session) => {
+    } = supabase.auth.onAuthStateChange((event, session) => {
       if (!mounted) return;
       const user = session?.user;
       if (user) {
-        const meta = user.user_metadata as Record<string, unknown> | undefined;
-        setIdentity({
-          userId: user.id,
-          userEmail: user.email ?? null,
-          fallbackFullName: typeof meta?.full_name === "string" ? meta.full_name : "",
-        });
-      } else {
-        setIdentity(null);
-        router.replace("/signin");
+        const nextIdentity = identityFromUser(user);
+        savePersistedAuthIdentity(nextIdentity);
+        setIdentity(nextIdentity);
+        setChecked(true);
+        return;
       }
+
+      const persisted = loadPersistedAuthIdentity();
+      const isOffline = typeof navigator !== "undefined" && !navigator.onLine;
+      if (persisted && (isCapacitorBuild || isOffline || event !== "SIGNED_OUT")) {
+        setIdentity(persisted);
+        setChecked(true);
+        return;
+      }
+
+      clearPersistedAuthIdentity();
+      setIdentity(null);
+      router.replace("/signin");
     });
 
     return () => {
@@ -65,9 +70,13 @@ export function WorkspaceGate({ children }: { children: React.ReactNode }) {
 
   if (!checked || !identity) {
     return (
-      <div className="min-h-dvh flex flex-col items-center justify-center bg-canvas gap-3">
-        <PebbleLogo size={38} showText textClassName="text-[20px]" />
-        <p className="text-[13px] text-ink-muted">Opening your workspace...</p>
+      <div className="min-h-dvh flex flex-col items-center justify-center bg-canvas gap-4 pt-[var(--pebble-safe-top)] pb-[var(--pebble-safe-bottom)]">
+        <PebbleLogo size={40} showText textClassName="text-[21px]" />
+        <div
+          role="status"
+          aria-label="Opening workspace"
+          className="h-7 w-7 animate-spin rounded-full border-[2.5px] border-brand-tint-mid border-t-brand"
+        />
       </div>
     );
   }

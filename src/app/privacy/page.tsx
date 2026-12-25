@@ -9,7 +9,7 @@ export const metadata = {
 export default function PrivacyPage() {
   return (
     <div className="min-h-dvh bg-canvas text-ink">
-      <header className="border-b border-hairline bg-surface">
+      <header className="border-b border-hairline bg-surface pt-[var(--pebble-safe-top)]">
         <div className="mx-auto flex h-16 max-w-3xl items-center justify-between px-4 sm:px-6">
           <PebbleLogo size={28} href="/" />
           <Link

@@ -309,12 +309,12 @@ export function ReminderEngine() {
 
     return (
       <div
-        className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center bg-[#14121F]/45 backdrop-blur-[3px] sm:p-4"
+        className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center bg-[#14121F]/45 backdrop-blur-[3px] pt-[var(--pebble-safe-top)] sm:p-4"
         role="alertdialog"
         aria-modal="true"
         aria-label="Alarm Ringing"
       >
-        <div className="w-full sm:max-w-[420px] rounded-t-[24px] sm:rounded-[22px] border border-brand-tint-mid bg-surface p-6 shadow-pebble text-center space-y-5 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
+        <div className="w-full sm:max-w-[420px] rounded-t-[24px] sm:rounded-[22px] border border-brand-tint-mid bg-surface p-6 shadow-pebble text-center space-y-5 pb-[max(1.5rem,var(--pebble-safe-bottom))]">
           <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-brand-gradient text-white shadow-fab animate-pulse">
             <AlarmClock className="h-8 w-8" />
           </div>
@@ -413,12 +413,12 @@ export function ReminderEngine() {
 
   return (
     <div
-      className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center bg-[#14121F]/45 backdrop-blur-[3px] sm:p-4"
+      className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center bg-[#14121F]/45 backdrop-blur-[3px] pt-[var(--pebble-safe-top)] sm:p-4"
       role="alertdialog"
       aria-modal="true"
       aria-label="Task Alarm"
     >
-      <div className="w-full sm:max-w-[420px] rounded-t-[24px] sm:rounded-[22px] border border-brand-tint-mid bg-surface p-6 shadow-pebble text-center space-y-5 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
+      <div className="w-full sm:max-w-[420px] rounded-t-[24px] sm:rounded-[22px] border border-brand-tint-mid bg-surface p-6 shadow-pebble text-center space-y-5 pb-[max(1.5rem,var(--pebble-safe-bottom))]">
         <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-brand-gradient text-white shadow-fab animate-pulse">
           <AlarmClock className="h-8 w-8" />
         </div>

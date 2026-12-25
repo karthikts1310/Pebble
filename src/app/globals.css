@@ -3,6 +3,9 @@
 :root {
   color-scheme: light only;
 
+  --pebble-safe-top: max(env(safe-area-inset-top, 0px), var(--safe-area-inset-top, 0px));
+  --pebble-safe-bottom: max(env(safe-area-inset-bottom, 0px), var(--safe-area-inset-bottom, 0px));
+
   --bg-canvas: #F8F7FC;
   --bg-surface: #FFFFFF;
   --bg-subtle: #F1EEFA;
@@ -34,6 +37,12 @@
   --shadow-pebble: 0 10px 30px -10px rgba(88, 12, 241, 0.14);
   --shadow-soft: 0 4px 16px -6px rgba(20, 18, 31, 0.08);
   --shadow-fab: 0 12px 28px -8px rgba(88, 12, 241, 0.42);
+}
+
+@media (max-width: 767px) {
+  :root:not([data-native-insets="true"]) {
+    --pebble-safe-top: max(24px, env(safe-area-inset-top, 0px), var(--safe-area-inset-top, 0px));
+  }
 }
 
 @theme inline {
@@ -258,8 +267,8 @@ h1, h2, h3, h4, h5, h6, .font-heading {
 }
 
 .pebble-editor .ProseMirror ul[data-type="taskList"] li > label input[type="checkbox"]:checked {
-  background: var(--brand-primary);
-  border-color: var(--brand-primary);
+  background: var(--status-success);
+  border-color: var(--status-success);
 }
 
 .pebble-editor .ProseMirror ul[data-type="taskList"] li > label input[type="checkbox"]:checked::after {
@@ -277,9 +286,7 @@ h1, h2, h3, h4, h5, h6, .font-heading {
 }
 
 .pebble-editor .ProseMirror ul[data-type="taskList"] li[data-checked="true"] > div {
-  color: var(--text-muted);
-  text-decoration: line-through;
-  text-decoration-color: #CFC6EA;
+  color: var(--text-primary);
 }
 
 .pebble-editor .ProseMirror blockquote {

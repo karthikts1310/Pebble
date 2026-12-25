@@ -9,7 +9,7 @@ export function LandingHeader() {
   const [menuOpen, setMenuOpen] = useState(false);
 
   return (
-    <header className="sticky top-0 z-40 border-b border-hairline bg-canvas/85 backdrop-blur-md">
+    <header className="sticky top-0 z-40 border-b border-hairline bg-canvas/85 backdrop-blur-md pt-[var(--pebble-safe-top)]">
       <div className="mx-auto flex h-[68px] max-w-6xl items-center justify-between px-4 sm:px-6">
         <PebbleLogo size={32} href="/" />
 

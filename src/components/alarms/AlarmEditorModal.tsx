@@ -225,7 +225,7 @@ function AlarmEditorDialog({
   return (
     <>
       <div
-        className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#14121F]/35 backdrop-blur-[2px] sm:p-4"
+        className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#14121F]/35 backdrop-blur-[2px] pt-[var(--pebble-safe-top)] sm:p-4"
         onClick={onClose}
         role="dialog"
         aria-modal="true"

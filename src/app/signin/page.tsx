@@ -8,6 +8,7 @@ import { AuthShell } from "@/components/auth/AuthShell";
 import { PasswordField } from "@/components/auth/PasswordField";
 import { PublicAuthRedirect } from "@/components/auth/PublicAuthRedirect";
 import { Button } from "@/components/ui/Button";
+import { identityFromUser, savePersistedAuthIdentity } from "@/lib/auth-persistence";
 import { createClient } from "@/lib/supabase/client";
 import { cn, isValidEmail, sanitizeNextPath } from "@/lib/utils";
 
@@ -42,7 +43,7 @@ function SignInContent() {
     setSubmitting(true);
     try {
       const supabase = createClient();
-      const { error: signInErr } = await supabase.auth.signInWithPassword({
+      const { data: signInData, error: signInErr } = await supabase.auth.signInWithPassword({
         email: cleanEmail,
         password,
       });
@@ -57,6 +58,10 @@ function SignInContent() {
           setError(signInErr.message);
         }
         return;
+      }
+
+      if (signInData.user) {
+        savePersistedAuthIdentity(identityFromUser(signInData.user));
       }
 
       router.replace(nextPath);
@@ -189,7 +194,7 @@ export default function SignInPage() {
   return (
     <Suspense
       fallback={
-        <div className="min-h-dvh flex items-center justify-center bg-canvas text-ink-muted text-[14px]">
+        <div className="min-h-dvh flex items-center justify-center bg-canvas text-ink-muted text-[14px] pt-[var(--pebble-safe-top)] pb-[var(--pebble-safe-bottom)]">
           Loading sign in...
         </div>
       }

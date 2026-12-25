@@ -33,8 +33,13 @@ import {
   Undo2,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { extractPlainTextFromDoc, resolveTiptapContent } from "@/lib/notes";
-import type { Json } from "@/types/database";
+import {
+  extractPlainTextFromDoc,
+  extractTaskItemOwnText,
+  normalizeLinkedTaskTitle,
+  resolveTiptapContent,
+} from "@/lib/notes";
+import type { Json, Todo } from "@/types/database";
 
 interface SlashCommandItem {
   id: string;
@@ -162,10 +167,29 @@ interface NoteRichEditorProps {
   pageId: string;
   initialJson: Json | null | undefined;
   initialText: string;
+  linkedTodos?: Todo[];
+  onToggleLinkedTodo?: (todoId: string) => void;
   onSave: (contentJson: NonNullable<Json>, contentText: string) => void;
   onPromoteTodo: (text: string) => void;
   onDirtyChange?: (dirty: boolean) => void;
   getContentRef?: React.MutableRefObject<(() => { json: NonNullable<Json>; text: string } | null) | null>;
+}
+
+function collectTaskStates(editor: Editor): Map<string, boolean[]> {
+  const map = new Map<string, boolean[]>();
+  editor.state.doc.descendants((node) => {
+    if (node.type.name === "taskItem") {
+      const norm = normalizeLinkedTaskTitle(extractTaskItemOwnText(node.toJSON()));
+      if (norm) {
+        const list = map.get(norm) ?? [];
+        list.push(Boolean(node.attrs.checked));
+        map.set(norm, list);
+      }
+      return true;
+    }
+    return true;
+  });
+  return map;
 }
 
 function getSlashContext(editor: Editor): Omit<SlashState, "selectedIndex"> | null {
@@ -251,6 +275,8 @@ export function NoteRichEditor({
   pageId,
   initialJson,
   initialText,
+  linkedTodos = [],
+  onToggleLinkedTodo,
   onSave,
   onPromoteTodo,
   onDirtyChange,
@@ -267,6 +293,10 @@ export function NoteRichEditor({
   const pendingPayloadRef = useRef<{ json: NonNullable<Json>; text: string } | null>(null);
   const onSaveRef = useRef(onSave);
   const onDirtyRef = useRef(onDirtyChange);
+  const linkedTodosRef = useRef<Todo[]>(linkedTodos);
+  const onToggleLinkedTodoRef = useRef(onToggleLinkedTodo);
+  const prevTaskStatesRef = useRef<Map<string, boolean[]>>(new Map());
+  const isApplyingExternalSyncRef = useRef(false);
   const editorRef = useRef<Editor | null>(null);
   const [, forceToolbarTick] = useState(0);
 
@@ -277,6 +307,14 @@ export function NoteRichEditor({
   useEffect(() => {
     onDirtyRef.current = onDirtyChange;
   }, [onDirtyChange]);
+
+  useEffect(() => {
+    linkedTodosRef.current = linkedTodos;
+  }, [linkedTodos]);
+
+  useEffect(() => {
+    onToggleLinkedTodoRef.current = onToggleLinkedTodo;
+  }, [onToggleLinkedTodo]);
 
   useEffect(() => {
     slashRef.current = slash;
@@ -420,6 +458,37 @@ export function NoteRichEditor({
       }
     },
     onUpdate: ({ editor: ed }) => {
+      const nextStates = collectTaskStates(ed);
+      if (!isApplyingExternalSyncRef.current) {
+        const prevStates = prevTaskStatesRef.current;
+        const toggleFn = onToggleLinkedTodoRef.current;
+        const currentLinked = linkedTodosRef.current;
+        if (toggleFn && currentLinked.length > 0) {
+          for (const [norm, curList] of nextStates.entries()) {
+            const prevList = prevStates.get(norm);
+            if (!prevList || prevList.length !== curList.length) continue;
+            for (let i = 0; i < curList.length; i++) {
+              if (prevList[i] !== curList[i]) {
+                const desiredChecked = curList[i];
+                for (const t of currentLinked) {
+                  if (
+                    normalizeLinkedTaskTitle(t.title) === norm &&
+                    t.is_completed !== desiredChecked
+                  ) {
+                    toggleFn(t.id);
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+      prevTaskStatesRef.current = nextStates;
+
+      if (isApplyingExternalSyncRef.current) {
+        return;
+      }
+
       const json = ed.getJSON() as NonNullable<Json>;
       const text = extractPlainTextFromDoc(json);
       pendingPayloadRef.current = { json, text };
@@ -444,6 +513,9 @@ export function NoteRichEditor({
 
   useEffect(() => {
     editorRef.current = editor;
+    if (editor) {
+      prevTaskStatesRef.current = collectTaskStates(editor);
+    }
     if (getContentRef) {
       getContentRef.current = () => {
         if (!editor) return null;
@@ -462,6 +534,44 @@ export function NoteRichEditor({
       if (getContentRef) getContentRef.current = null;
     };
   }, [editor, getContentRef]);
+
+  // Keep note checklist items synced with linked To-Do completion status
+  useEffect(() => {
+    if (!editor || linkedTodos.length === 0) return;
+
+    const desiredMap = new Map<string, boolean>();
+    for (const t of linkedTodos) {
+      const norm = normalizeLinkedTaskTitle(t.title);
+      if (!norm) continue;
+      const existingDesired = desiredMap.get(norm);
+      desiredMap.set(
+        norm,
+        existingDesired === undefined ? t.is_completed : existingDesired && t.is_completed
+      );
+    }
+
+    const tr = editor.state.tr;
+    let mutated = false;
+    editor.state.doc.descendants((node, pos) => {
+      if (node.type.name === "taskItem") {
+        const norm = normalizeLinkedTaskTitle(extractTaskItemOwnText(node.toJSON()));
+        const desired = desiredMap.get(norm);
+        if (desired !== undefined && Boolean(node.attrs.checked) !== desired) {
+          tr.setNodeMarkup(pos, undefined, { ...node.attrs, checked: desired });
+          mutated = true;
+        }
+      }
+      return true;
+    });
+
+    if (mutated) {
+      isApplyingExternalSyncRef.current = true;
+      tr.setMeta("addToHistory", false);
+      editor.view.dispatch(tr);
+      prevTaskStatesRef.current = collectTaskStates(editor);
+      isApplyingExternalSyncRef.current = false;
+    }
+  }, [editor, linkedTodos]);
 
   const runSlashItem = (cmd: SlashCommandItem) => {
     if (!editor) return;
@@ -502,7 +612,7 @@ export function NoteRichEditor({
   return (
     <div className="space-y-4 w-full min-w-0">
       {/* Calm, single-row Notion/Craft-inspired Formatting Bar */}
-      <div className="sticky top-[56px] lg:top-[60px] z-20 -mx-1 px-1 py-1 bg-surface/92 backdrop-blur-md">
+      <div className="sticky top-[calc(56px+var(--pebble-safe-top))] lg:top-[calc(60px+var(--pebble-safe-top))] z-20 -mx-1 px-1 py-1 bg-surface/92 backdrop-blur-md">
         <div className="flex items-center justify-between gap-1.5 rounded-[12px] border border-hairline bg-canvas/90 px-1.5 py-1 shadow-[0_2px_10px_-6px_rgba(20,18,31,0.12)]">
           <div className="flex items-center gap-0.5 min-w-0">
             {/* History (desktop) */}

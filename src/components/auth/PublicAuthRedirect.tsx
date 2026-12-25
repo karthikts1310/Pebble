@@ -2,19 +2,15 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect } from "react";
-import { isCapacitorBuild } from "@/lib/routes";
-import { createClient } from "@/lib/supabase/client";
+import { resolveClientAuthIdentity } from "@/lib/auth-persistence";
 
 export function PublicAuthRedirect() {
   const router = useRouter();
 
   useEffect(() => {
-    // Web uses server proxy.ts; APK builds use client session redirect for returning users
-    if (!isCapacitorBuild) return;
     let cancelled = false;
-    const supabase = createClient();
-    void supabase.auth.getSession().then(({ data }) => {
-      if (!cancelled && data.session?.user) {
+    void resolveClientAuthIdentity().then((identity) => {
+      if (!cancelled && identity) {
         router.replace("/home");
       }
     });

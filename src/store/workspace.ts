@@ -8,6 +8,7 @@ import {
   normalizeTimeOfDay,
 } from "@/lib/alarms";
 import { enqueueUpsert, getLocalDb } from "@/lib/db/dexie";
+import { syncTaskItemsInTiptapJson } from "@/lib/notes";
 import { closeAlarmNotification, closeTaskNotification } from "@/lib/push";
 import { runSyncCycle } from "@/lib/sync/engine";
 import { generateId, getBrowserTimezone, NOTE_COLORS } from "@/lib/utils";
@@ -173,8 +174,9 @@ function scheduleFollowUpSync(get: () => WorkspaceState, delayMs = 800) {
   }, delayMs);
 }
 
+const PLACEHOLDER_EPOCH = "1970-01-01T00:00:00.000Z";
+
 function defaultProfile(userId: string, fallbackName = ""): Profile {
-  const now = new Date().toISOString();
   return {
     id: userId,
     full_name: fallbackName,
@@ -185,8 +187,8 @@ function defaultProfile(userId: string, fallbackName = ""): Profile {
     sound_enabled: true,
     vibration_enabled: true,
     welcome_dismissed: false,
-    created_at: now,
-    updated_at: now,
+    created_at: PLACEHOLDER_EPOCH,
+    updated_at: PLACEHOLDER_EPOCH,
   };
 }
 
@@ -302,12 +304,13 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     // Background delta sync with Supabase
     await get().syncNow();
 
-    // If profile exists with default UTC timezone on a non-UTC browser and never set, update quietly
+    // If profile still hasn't been persisted remotely/locally with default UTC timezone, update quietly
+    const postSyncDbProfile = await db.profiles.get(userId);
     const postSyncProfile = get().profile;
     const browserTz = getBrowserTimezone();
     if (
       postSyncProfile &&
-      !profileRow &&
+      !postSyncDbProfile &&
       postSyncProfile.timezone === "UTC" &&
       browserTz !== "UTC"
     ) {
@@ -444,10 +447,12 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     const { userId, profile } = get();
     if (!userId) return;
     const now = new Date().toISOString();
+    const base = profile ?? defaultProfile(userId);
     const updated: Profile = {
-      ...(profile ?? defaultProfile(userId)),
+      ...base,
       ...patch,
       id: userId,
+      created_at: base.created_at === PLACEHOLDER_EPOCH ? now : base.created_at,
       updated_at: now,
     };
     set((state) => ({ profile: updated, pendingCount: state.pendingCount + 1 }));
@@ -887,13 +892,54 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       }
     }
 
+    let updatedLinkedPage: NotePage | null = null;
+    if (
+      patch.is_completed !== undefined &&
+      patch.is_completed !== existing.is_completed &&
+      merged.note_page_id
+    ) {
+      const linkedPage = get().notePages.find((p) => p.id === merged.note_page_id);
+      if (linkedPage) {
+        const synced = syncTaskItemsInTiptapJson(
+          linkedPage.content_json,
+          merged.title,
+          merged.is_completed
+        );
+        if (synced?.changed) {
+          updatedLinkedPage = {
+            ...linkedPage,
+            content_json: synced.nextJson,
+            updated_at: now,
+          };
+        }
+      }
+    }
+
     set((state) => ({
       todos: state.todos.map((t) => (t.id === id ? merged : t)),
-      pendingCount: state.pendingCount + 1,
+      notePages: updatedLinkedPage
+        ? state.notePages.map((p) => (p.id === updatedLinkedPage!.id ? updatedLinkedPage! : p))
+        : state.notePages,
+      notes: updatedLinkedPage
+        ? state.notes
+            .map((n) => (n.id === updatedLinkedPage!.note_id ? { ...n, updated_at: now } : n))
+            .sort((a, b) => b.updated_at.localeCompare(a.updated_at))
+        : state.notes,
+      pendingCount: state.pendingCount + (updatedLinkedPage ? 2 : 1),
     }));
     const db = getLocalDb();
     void db.todos.put(merged);
     void enqueueUpsert(userId, "todos", id, merged as unknown as Record<string, unknown>, now);
+    if (updatedLinkedPage) {
+      void db.note_pages.put(updatedLinkedPage);
+      void enqueueUpsert(
+        userId,
+        "note_pages",
+        updatedLinkedPage.id,
+        updatedLinkedPage as unknown as Record<string, unknown>,
+        now
+      );
+    }
     if (
       (existing.next_notify_at || merged.next_notify_at) &&
       typeof navigator !== "undefined" &&

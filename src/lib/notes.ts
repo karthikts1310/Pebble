@@ -102,3 +102,98 @@ export function estimateReadingTime(words: number): string {
   const mins = Math.max(1, Math.round(words / 220));
   return `${mins} min read`;
 }
+
+export function normalizeLinkedTaskTitle(title: string): string {
+  return title.replace(/\s+/g, " ").trim().toLowerCase();
+}
+
+export function extractTaskItemOwnText(node: unknown): string {
+  if (!node || typeof node !== "object") return "";
+  const n = node as { type?: string; text?: string; content?: unknown[] };
+  if (n.type === "taskList" || n.type === "bulletList" || n.type === "orderedList") {
+    return "";
+  }
+  if (typeof n.text === "string") return n.text;
+  if (!Array.isArray(n.content)) return "";
+  return n.content
+    .map((child) => extractTaskItemOwnText(child))
+    .filter((s) => s.length > 0)
+    .join(" ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function updateTaskItemNodes(
+  node: unknown,
+  normalizedTarget: string,
+  checked: boolean
+): { node: unknown; changed: boolean } {
+  if (!node || typeof node !== "object") return { node, changed: false };
+  if (Array.isArray(node)) {
+    let anyChanged = false;
+    const nextArr = node.map((item) => {
+      const res = updateTaskItemNodes(item, normalizedTarget, checked);
+      if (res.changed) anyChanged = true;
+      return res.node;
+    });
+    return { node: anyChanged ? nextArr : node, changed: anyChanged };
+  }
+
+  const obj = node as Record<string, unknown>;
+  let changed = false;
+  let nextObj = obj;
+
+  if (obj.type === "taskItem") {
+    const label = normalizeLinkedTaskTitle(extractTaskItemOwnText(obj));
+    if (label && label === normalizedTarget) {
+      const attrs =
+        obj.attrs && typeof obj.attrs === "object" && !Array.isArray(obj.attrs)
+          ? (obj.attrs as Record<string, unknown>)
+          : {};
+      if (Boolean(attrs.checked) !== checked) {
+        nextObj = {
+          ...obj,
+          attrs: {
+            ...attrs,
+            checked,
+          },
+        };
+        changed = true;
+      }
+    }
+  }
+
+  if (Array.isArray(nextObj.content)) {
+    const childRes = updateTaskItemNodes(nextObj.content, normalizedTarget, checked);
+    if (childRes.changed) {
+      nextObj = {
+        ...nextObj,
+        content: childRes.node,
+      };
+      changed = true;
+    }
+  }
+
+  return { node: nextObj, changed };
+}
+
+export function syncTaskItemsInTiptapJson(
+  contentJson: Json | null | undefined,
+  taskTitle: string,
+  checked: boolean
+): { changed: boolean; nextJson: NonNullable<Json> } | null {
+  const normalizedTarget = normalizeLinkedTaskTitle(taskTitle);
+  if (!normalizedTarget) return null;
+  if (
+    !contentJson ||
+    typeof contentJson !== "object" ||
+    Array.isArray(contentJson) ||
+    (contentJson as Record<string, unknown>).type !== "doc"
+  ) {
+    return null;
+  }
+
+  const res = updateTaskItemNodes(contentJson, normalizedTarget, checked);
+  if (!res.changed) return { changed: false, nextJson: contentJson as NonNullable<Json> };
+  return { changed: true, nextJson: res.node as NonNullable<Json> };
+}

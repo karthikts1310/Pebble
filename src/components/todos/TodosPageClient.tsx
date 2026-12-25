@@ -8,7 +8,6 @@ import {
   ArrowUpDown,
   Bell,
   BellOff,
-  CalendarDays,
   Check,
   CheckSquare,
   ChevronDown,
@@ -30,11 +29,9 @@ import { TodoItemRow } from "@/components/todos/TodoItemRow";
 import { Button } from "@/components/ui/Button";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import {
-  DUE_FILTER_LABELS,
   getDateInputOffset,
   getTodoBucket,
   loadTodosPrefs,
-  matchesDueFilter,
   resolveLinkedNoteInfo,
   saveTodosPrefs,
   sortTodos,
@@ -42,7 +39,6 @@ import {
   TODO_GROUP_COLORS,
   TODO_PRIORITY_META,
   type TodoBucket,
-  type TodoDueFilter,
   type TodoFilterKey,
   type TodoGroupBy,
   type TodoSortDirection,
@@ -136,7 +132,7 @@ function TodosView({
   }));
 
   const activeFilter = prefs.filter;
-  const { dueFilter, priorityFilter, sortField, sortDir, view, groupBy } = prefs;
+  const { priorityFilter, sortField, sortDir, view, groupBy } = prefs;
 
   const updatePrefs = (patch: Partial<TodosPagePrefs>) => {
     setPrefs((prev) => {
@@ -148,7 +144,6 @@ function TodosView({
 
   const [query, setQuery] = useState(initialQuery);
   const [sortMenuOpen, setSortMenuOpen] = useState(false);
-  const [dueMenuOpen, setDueMenuOpen] = useState(false);
   const [priorityMenuOpen, setPriorityMenuOpen] = useState(false);
   const [groupMenuOpen, setGroupMenuOpen] = useState(false);
 
@@ -186,17 +181,15 @@ function TodosView({
   const [modalInitialGroupId, setModalInitialGroupId] = useState<string | null>(null);
 
   const sortMenuRef = useRef<HTMLDivElement | null>(null);
-  const dueMenuRef = useRef<HTMLDivElement | null>(null);
   const priorityMenuRef = useRef<HTMLDivElement | null>(null);
   const groupMenuRef = useRef<HTMLDivElement | null>(null);
   const inlineFormRef = useRef<HTMLFormElement | null>(null);
 
   useEffect(() => {
-    if (!sortMenuOpen && !dueMenuOpen && !priorityMenuOpen && !groupMenuOpen) return;
+    if (!sortMenuOpen && !priorityMenuOpen && !groupMenuOpen) return;
     const onDown = (e: MouseEvent) => {
       const target = e.target as Node;
       if (sortMenuRef.current && !sortMenuRef.current.contains(target)) setSortMenuOpen(false);
-      if (dueMenuRef.current && !dueMenuRef.current.contains(target)) setDueMenuOpen(false);
       if (priorityMenuRef.current && !priorityMenuRef.current.contains(target))
         setPriorityMenuOpen(false);
       if (groupMenuRef.current && !groupMenuRef.current.contains(target)) setGroupMenuOpen(false);
@@ -204,7 +197,6 @@ function TodosView({
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         setSortMenuOpen(false);
-        setDueMenuOpen(false);
         setPriorityMenuOpen(false);
         setGroupMenuOpen(false);
       }
@@ -215,7 +207,7 @@ function TodosView({
       document.removeEventListener("mousedown", onDown);
       window.removeEventListener("keydown", onKey);
     };
-  }, [sortMenuOpen, dueMenuOpen, priorityMenuOpen, groupMenuOpen]);
+  }, [sortMenuOpen, priorityMenuOpen, groupMenuOpen]);
 
   useEffect(() => {
     if (!inlineExpanded) return;
@@ -284,7 +276,6 @@ function TodosView({
     const list = todos.filter((t) => {
       const bucket = getTodoBucket(t, today, tz);
       if (activeFilter !== "all" && bucket !== activeFilter) return false;
-      if (!matchesDueFilter(t, dueFilter, today, tz)) return false;
       if (priorityFilter !== null && t.priority !== priorityFilter) return false;
       if (!q) return true;
       if (t.title.toLowerCase().includes(q) || t.details.toLowerCase().includes(q)) {
@@ -305,7 +296,6 @@ function TodosView({
     today,
     tz,
     activeFilter,
-    dueFilter,
     priorityFilter,
     query,
     notePages,
@@ -490,19 +480,31 @@ function TodosView({
     toast.success(`Group "${clean}" created`);
   };
 
-  const filters: Array<{ key: TodoFilterKey; label: string }> = [
-    { key: "all", label: "All" },
-    { key: "today", label: "Today" },
-    { key: "upcoming", label: "Upcoming" },
-    { key: "anytime", label: "Anytime" },
-    { key: "overdue", label: "Overdue" },
-    { key: "completed", label: "Completed" },
+  const filters: Array<{
+    key: TodoFilterKey;
+    label: string;
+    color: string;
+    bg: string;
+    border: string;
+  }> = [
+    {
+      key: "all",
+      label: "All",
+      color: "#14121F",
+      bg: "#FFFFFF",
+      border: "#CFC6EA",
+    },
+    { key: "today", ...TODO_BUCKET_META.today },
+    { key: "upcoming", ...TODO_BUCKET_META.upcoming },
+    { key: "anytime", ...TODO_BUCKET_META.anytime },
+    { key: "overdue", ...TODO_BUCKET_META.overdue },
+    { key: "completed", ...TODO_BUCKET_META.completed },
   ];
 
   const activePriorityMeta =
     priorityFilter !== null ? TODO_PRIORITY_META[priorityFilter] : null;
   const hasFilters = Boolean(
-    query.trim() || activeFilter !== "all" || priorityFilter !== null || dueFilter !== "all"
+    query.trim() || activeFilter !== "all" || priorityFilter !== null
   );
   const timestampField: "updated_at" | "created_at" =
     sortField === "created_at" ? "created_at" : "updated_at";
@@ -654,42 +656,45 @@ function TodosView({
         </div>
       </div>
 
-      {/* Segmented Filter Tabs */}
-      <div className="flex items-center justify-between gap-2">
-        <div className="inline-flex max-w-full items-center gap-0.5 overflow-x-auto no-scrollbar rounded-[10px] border border-hairline bg-surface p-0.5">
-          {filters.map((f) => {
-            const active = activeFilter === f.key;
-            const count = counts[f.key];
-            const isOverdueAlert = f.key === "overdue" && count > 0 && !active;
-            return (
-              <button
-                key={f.key}
-                type="button"
-                onClick={() => selectFilter(f.key)}
-                className={cn(
-                  "inline-flex shrink-0 items-center gap-1.5 rounded-[8px] px-2.5 sm:px-3 py-1 font-heading text-[12.5px] font-semibold transition-colors cursor-pointer",
-                  active
-                    ? "bg-selected text-brand"
-                    : "text-ink-secondary hover:text-ink"
-                )}
+      {/* Category Filter Labels */}
+      <div className="flex flex-wrap items-center gap-1.5 sm:gap-2" role="tablist" aria-label="Task filters">
+        {filters.map((f) => {
+          const active = activeFilter === f.key;
+          const count = counts[f.key];
+          return (
+            <button
+              key={f.key}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => selectFilter(f.key)}
+              style={{
+                backgroundColor: f.bg,
+                color: f.color,
+                borderColor: active ? f.color : f.border,
+              }}
+              className={cn(
+                "inline-flex shrink-0 items-center gap-1.5 rounded-[8px] border px-2.5 py-1 font-heading text-[12px] font-semibold transition-all cursor-pointer whitespace-nowrap",
+                active ? "shadow-xs" : "opacity-90 hover:opacity-100"
+              )}
+            >
+              <span>{f.label}</span>
+              <span
+                style={{
+                  backgroundColor: active
+                    ? f.color
+                    : f.key === "all"
+                    ? "#F1EEFA"
+                    : "rgba(255, 255, 255, 0.78)",
+                  color: active ? "#FFFFFF" : f.color,
+                }}
+                className="inline-flex min-w-[18px] items-center justify-center rounded-[5px] px-1.5 py-0.5 text-[11px] font-bold leading-none tabular-nums"
               >
-                <span>{f.label}</span>
-                <span
-                  className={cn(
-                    "inline-flex min-w-[18px] items-center justify-center rounded-full px-1.5 text-[10.5px] font-bold tabular-nums",
-                    active
-                      ? "bg-brand text-white"
-                      : isOverdueAlert
-                      ? "bg-[#FFF1F2] text-[#E11D48]"
-                      : "bg-subtle text-ink-secondary"
-                  )}
-                >
-                  {count}
-                </span>
-              </button>
-            );
-          })}
-        </div>
+                {count}
+              </span>
+            </button>
+          );
+        })}
       </div>
 
       {/* Calm Utility Toolbar (no orphan view-toggle row on mobile) */}
@@ -726,7 +731,6 @@ function TodosView({
               type="button"
               onClick={() => {
                 setSortMenuOpen(false);
-                setDueMenuOpen(false);
                 setPriorityMenuOpen(false);
                 setGroupMenuOpen((v) => !v);
               }}
@@ -795,72 +799,12 @@ function TodosView({
             )}
           </div>
 
-          {/* Due Filter Dropdown */}
-          <div className="relative" ref={dueMenuRef}>
-            <button
-              type="button"
-              onClick={() => {
-                setSortMenuOpen(false);
-                setPriorityMenuOpen(false);
-                setGroupMenuOpen(false);
-                setDueMenuOpen((v) => !v);
-              }}
-              aria-expanded={dueMenuOpen}
-              aria-haspopup="menu"
-              title="Filter tasks by due date"
-              className={cn(
-                "inline-flex h-9 items-center gap-1.5 rounded-[10px] border px-2.5 sm:px-3 font-heading text-[12px] sm:text-[12.5px] font-semibold transition-colors cursor-pointer",
-                dueMenuOpen || dueFilter !== "all"
-                  ? "border-brand-tint-mid bg-selected text-brand"
-                  : "border-hairline bg-surface text-ink-secondary hover:border-border-strong hover:text-ink"
-              )}
-            >
-              <CalendarDays className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">
-                {dueFilter === "all" ? "Due" : DUE_FILTER_LABELS[dueFilter]}
-              </span>
-            </button>
-
-            {dueMenuOpen && (
-              <div
-                role="menu"
-                className="absolute left-0 sm:left-auto sm:right-0 top-[calc(100%+6px)] z-30 w-[196px] rounded-[14px] border border-hairline bg-surface p-1.5 shadow-pebble space-y-0.5"
-              >
-                <p className="px-2.5 pt-1 pb-0.5 font-heading text-[10.5px] font-bold uppercase tracking-wider text-ink-muted">
-                  Filter by due
-                </p>
-                {(Object.keys(DUE_FILTER_LABELS) as TodoDueFilter[]).map((key) => {
-                  const active = dueFilter === key;
-                  return (
-                    <button
-                      key={key}
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        updatePrefs({ dueFilter: key });
-                        setDueMenuOpen(false);
-                      }}
-                      className={cn(
-                        "flex w-full items-center justify-between rounded-[8px] px-2.5 py-2 text-[13px] font-medium cursor-pointer",
-                        active ? "bg-selected text-brand" : "text-ink hover:bg-subtle"
-                      )}
-                    >
-                      <span>{DUE_FILTER_LABELS[key]}</span>
-                      {active && <Check className="h-3.5 w-3.5" />}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-
           {/* Priority Filter Dropdown */}
           <div className="relative" ref={priorityMenuRef}>
             <button
               type="button"
               onClick={() => {
                 setSortMenuOpen(false);
-                setDueMenuOpen(false);
                 setGroupMenuOpen(false);
                 setPriorityMenuOpen((v) => !v);
               }}
@@ -949,7 +893,6 @@ function TodosView({
             <button
               type="button"
               onClick={() => {
-                setDueMenuOpen(false);
                 setPriorityMenuOpen(false);
                 setGroupMenuOpen(false);
                 setSortMenuOpen((v) => !v);
@@ -1074,34 +1017,21 @@ function TodosView({
       </div>
 
       {/* Active Filter Chips */}
-      {(dueFilter !== "all" || activePriorityMeta) && (
+      {activePriorityMeta && (
         <div className="flex flex-wrap items-center gap-2 text-[12px]">
           <span className="text-ink-muted">Showing:</span>
-          {dueFilter !== "all" && (
-            <button
-              type="button"
-              onClick={() => updatePrefs({ dueFilter: "all" })}
-              className="inline-flex items-center gap-1.5 rounded-full border border-hairline bg-surface px-2.5 py-0.5 font-medium text-ink hover:bg-subtle cursor-pointer"
-            >
-              <CalendarDays className="h-3 w-3 text-brand" />
-              {DUE_FILTER_LABELS[dueFilter]}
-              <X className="h-3 w-3 text-ink-muted" />
-            </button>
-          )}
-          {activePriorityMeta && (
-            <button
-              type="button"
-              onClick={() => updatePrefs({ priorityFilter: null })}
-              className="inline-flex items-center gap-1.5 rounded-full border border-hairline bg-surface px-2.5 py-0.5 font-medium text-ink hover:bg-subtle cursor-pointer"
-            >
-              <span
-                className="h-2.5 w-2.5 rounded-full"
-                style={{ backgroundColor: activePriorityMeta.color }}
-              />
-              {activePriorityMeta.label} priority
-              <X className="h-3 w-3 text-ink-muted" />
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => updatePrefs({ priorityFilter: null })}
+            className="inline-flex items-center gap-1.5 rounded-full border border-hairline bg-surface px-2.5 py-0.5 font-medium text-ink hover:bg-subtle cursor-pointer"
+          >
+            <span
+              className="h-2.5 w-2.5 rounded-full"
+              style={{ backgroundColor: activePriorityMeta.color }}
+            />
+            {activePriorityMeta.label} priority
+            <X className="h-3 w-3 text-ink-muted" />
+          </button>
         </div>
       )}
 
@@ -1253,12 +1183,12 @@ function TodosView({
       ) : filtered.length === 0 && groupBy !== "custom" ? (
         <div className="rounded-[18px] border border-dashed border-hairline bg-surface px-6 py-12 text-center space-y-3">
           <p className="font-heading text-[15.5px] font-bold text-ink">
-            {query.trim() || priorityFilter !== null || dueFilter !== "all"
+            {query.trim() || priorityFilter !== null
               ? "No matching tasks"
               : `No ${activeFilter} tasks`}
           </p>
           <p className="text-[13.5px] text-ink-muted">
-            {query.trim() || priorityFilter !== null || dueFilter !== "all"
+            {query.trim() || priorityFilter !== null
               ? "Try clearing your search term or active filters."
               : "Tasks scheduled here will appear automatically."}
           </p>
@@ -1268,7 +1198,7 @@ function TodosView({
               size="sm"
               onClick={() => {
                 clearSearchQuery();
-                updatePrefs({ dueFilter: "all", priorityFilter: null });
+                updatePrefs({ priorityFilter: null });
                 if (activeFilter !== "all") selectFilter("all");
               }}
             >
@@ -1415,7 +1345,7 @@ function TodosView({
       {/* New Task Group Modal */}
       {newGroupOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#14121F]/35 backdrop-blur-[2px] sm:p-4"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#14121F]/35 backdrop-blur-[2px] pt-[var(--pebble-safe-top)] sm:p-4"
           onClick={() => setNewGroupOpen(false)}
           role="dialog"
           aria-modal="true"
@@ -1424,7 +1354,7 @@ function TodosView({
           <form
             onSubmit={handleCreateGroup}
             onClick={(e) => e.stopPropagation()}
-            className="w-full sm:max-w-[400px] rounded-t-[22px] sm:rounded-[20px] border border-hairline bg-surface p-5 sm:p-6 shadow-pebble space-y-4 pb-[max(1.25rem,env(safe-area-inset-bottom))]"
+            className="w-full sm:max-w-[400px] rounded-t-[22px] sm:rounded-[20px] border border-hairline bg-surface p-5 sm:p-6 shadow-pebble space-y-4 pb-[max(1.25rem,var(--pebble-safe-bottom))]"
           >
             <div className="flex items-center justify-between">
               <h3 className="font-heading text-[17px] font-bold text-ink">

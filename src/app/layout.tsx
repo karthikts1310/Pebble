@@ -53,7 +53,7 @@ export const viewport: Viewport = {
   colorScheme: "light",
   width: "device-width",
   initialScale: 1,
-  viewportFit: "cover",
+  ...(process.env.NEXT_PUBLIC_CAPACITOR === "1" ? {} : { viewportFit: "cover" as const }),
 };
 
 export default function RootLayout({
@@ -61,10 +61,13 @@ export default function RootLayout({
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  const isCapacitor = process.env.NEXT_PUBLIC_CAPACITOR === "1";
+
   return (
     <html
       lang="en"
       data-scroll-behavior="smooth"
+      data-native-insets={isCapacitor ? "true" : undefined}
       className={`${plusJakartaSans.variable} ${inter.variable} ${jetbrainsMono.variable}`}
       style={{ colorScheme: "light" }}
     >
