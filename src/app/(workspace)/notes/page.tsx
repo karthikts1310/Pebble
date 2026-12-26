@@ -173,7 +173,7 @@ function NotesListView({ userId }: { userId: string | null }) {
             Notes
           </h2>
           <p className="mt-0.5 text-[14px] text-ink-secondary">
-            Capture ideas and organize your writing into clear, structured pages.
+            {/* Capture ideas and organize your writing into clear, structured pages. */}
           </p>
         </div>
         <Button onClick={handleNew}>

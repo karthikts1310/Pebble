@@ -188,8 +188,8 @@ function TodosView({
     activeFilter === "upcoming"
       ? "tomorrow"
       : activeFilter === "anytime"
-      ? "none"
-      : "today"
+        ? "none"
+        : "today"
   );
   const [inlinePriority, setInlinePriority] = useState(0);
   const [inlineReminder, setInlineReminder] = useState<ReminderType>("none");
@@ -455,8 +455,8 @@ function TodosView({
       inlinePreset === "none"
         ? null
         : buildDateTimeIso(
-            getDateInputOffset(inlinePreset === "today" ? 0 : 1, tz)
-          );
+          getDateInputOffset(inlinePreset === "today" ? 0 : 1, tz)
+        );
     createTodo({
       title: clean,
       dueAt,
@@ -509,19 +509,19 @@ function TodosView({
     bg: string;
     border: string;
   }> = [
-    {
-      key: "all",
-      label: "All",
-      color: "#14121F",
-      bg: "#FFFFFF",
-      border: "#CFC6EA",
-    },
-    { key: "today", ...TODO_BUCKET_META.today },
-    { key: "upcoming", ...TODO_BUCKET_META.upcoming },
-    { key: "anytime", ...TODO_BUCKET_META.anytime },
-    { key: "overdue", ...TODO_BUCKET_META.overdue },
-    { key: "completed", ...TODO_BUCKET_META.completed },
-  ];
+      {
+        key: "all",
+        label: "All",
+        color: "#14121F",
+        bg: "#FFFFFF",
+        border: "#CFC6EA",
+      },
+      { key: "today", ...TODO_BUCKET_META.today },
+      { key: "upcoming", ...TODO_BUCKET_META.upcoming },
+      { key: "anytime", ...TODO_BUCKET_META.anytime },
+      { key: "overdue", ...TODO_BUCKET_META.overdue },
+      { key: "completed", ...TODO_BUCKET_META.completed },
+    ];
 
   const activePriorityMeta =
     priorityFilter !== null ? TODO_PRIORITY_META[priorityFilter] : null;
@@ -534,26 +534,26 @@ function TodosView({
     sortField === "due_at"
       ? "Due"
       : sortField === "priority"
-      ? "Priority"
-      : sortField === "created_at"
-      ? "Created"
-      : "Modified";
+        ? "Priority"
+        : sortField === "created_at"
+          ? "Created"
+          : "Modified";
 
   const groupButtonLabel =
     groupBy === "custom"
       ? "Groups"
       : groupBy === "bucket"
-      ? "Status"
-      : groupBy === "priority"
-      ? "Priority"
-      : "Group";
+        ? "Status"
+        : groupBy === "priority"
+          ? "Priority"
+          : "Group";
 
   const defaultModalDate =
     activeFilter === "upcoming"
       ? getDateInputOffset(1, tz)
       : activeFilter === "anytime"
-      ? ""
-      : getDateInputOffset(0, tz);
+        ? ""
+        : getDateInputOffset(0, tz);
 
   const viewToggleNode = (
     <div className="inline-flex shrink-0 rounded-[10px] border border-hairline bg-surface p-0.5">
@@ -647,7 +647,7 @@ function TodosView({
             To-Do
           </h2>
           <p className="mt-0.5 text-[13.5px] sm:text-[14px] text-ink-secondary">
-            Manage everyday tasks, priorities, recurring schedules, and task groups.
+            {/* Manage everyday tasks, priorities, recurring schedules, and task groups. */}
           </p>
         </div>
         <div className="flex items-center gap-2 shrink-0">
@@ -706,8 +706,8 @@ function TodosView({
                   backgroundColor: active
                     ? f.color
                     : f.key === "all"
-                    ? "#F1EEFA"
-                    : "rgba(255, 255, 255, 0.78)",
+                      ? "#F1EEFA"
+                      : "rgba(255, 255, 255, 0.78)",
                   color: active ? "#FFFFFF" : f.color,
                 }}
                 className="inline-flex min-w-[18px] items-center justify-center rounded-[5px] px-1.5 py-0.5 text-[11px] font-bold leading-none tabular-nums"
@@ -989,8 +989,8 @@ function TodosView({
                         sortField === "due_at"
                           ? "Earliest first"
                           : sortField === "priority"
-                          ? "Lowest first"
-                          : "Oldest first",
+                            ? "Lowest first"
+                            : "Oldest first",
                       icon: ArrowUp,
                     },
                     {
@@ -999,8 +999,8 @@ function TodosView({
                         sortField === "due_at"
                           ? "Latest first"
                           : sortField === "priority"
-                          ? "Highest first"
-                          : "Newest first",
+                            ? "Highest first"
+                            : "Newest first",
                       icon: ArrowDown,
                     },
                   ] as const
@@ -1176,8 +1176,8 @@ function TodosView({
                   {inlineReminder === "none"
                     ? "Silent"
                     : inlineReminder === "push"
-                    ? "Push"
-                    : "Alarm"}
+                      ? "Push"
+                      : "Alarm"}
                 </button>
               )}
             </div>
@@ -1450,9 +1450,8 @@ function TodosView({
       <ConfirmDialog
         open={confirmClearCompleted}
         title="Clear all completed tasks?"
-        description={`This will permanently remove ${counts.completed} completed task${
-          counts.completed === 1 ? "" : "s"
-        }.`}
+        description={`This will permanently remove ${counts.completed} completed task${counts.completed === 1 ? "" : "s"
+          }.`}
         confirmLabel="Clear completed"
         onConfirm={handleConfirmClearCompleted}
         onCancel={() => setConfirmClearCompleted(false)}

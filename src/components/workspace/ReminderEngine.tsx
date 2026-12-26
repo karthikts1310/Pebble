@@ -95,7 +95,10 @@ export function ReminderEngine() {
   const reconcileNativeActions = useCallback(async () => {
     if (!hydrated || !nativeAndroid) return;
     const pending = await consumeNativePendingActions();
+    const currentAlarms = useWorkspaceStore.getState().alarms;
     for (const act of pending) {
+      const target = currentAlarms.find((a) => a.id === act.alarmId);
+      if (!target || !target.is_active) continue;
       if (act.action === "snooze") {
         snoozeAlarm(act.alarmId, act.snoozeMinutes);
       } else if (act.action === "dismiss") {
@@ -145,7 +148,7 @@ export function ReminderEngine() {
 
     // 1. Check standalone alarms
     for (const alarm of alarms) {
-      if (!alarm.is_active || !alarm.next_trigger_at) continue;
+      if (!alarm.is_active || alarm.deleted_at || !alarm.next_trigger_at) continue;
       const fireKey = `${alarm.id}:${alarm.next_trigger_at}`;
       if (firedAlarmKeysRef.current.has(fireKey)) continue;
 

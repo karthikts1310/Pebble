@@ -20,6 +20,7 @@ import {
 import { toast } from "sonner";
 import { AlarmEditorModal } from "@/components/alarms/AlarmEditorModal";
 import { Button } from "@/components/ui/Button";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import {
   ALARM_SOUND_PRESETS,
   formatNextTriggerCountdown,
@@ -130,6 +131,7 @@ function AlarmsView({
   const [editingAlarm, setEditingAlarm] = useState<Alarm | null>(
     () => initialMatchedAlarm
   );
+  const [alarmToDelete, setAlarmToDelete] = useState<Alarm | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [permOverride, setPermOverride] = useState<NotificationPermState | null>(null);
   const [nativePerms, setNativePerms] = useState<NativeAlarmPermissions | null>(null);
@@ -143,7 +145,7 @@ function AlarmsView({
   }, [nativeAndroid]);
 
   const detectedPerm = useSyncExternalStore<NotificationPermState>(
-    () => () => {},
+    () => () => { },
     () => getNotificationPermissionState(),
     () => "default"
   );
@@ -228,8 +230,10 @@ function AlarmsView({
     setEditorOpen(true);
   };
 
-  const handleDelete = (alarm: Alarm) => {
-    const removed = deleteAlarm(alarm.id);
+  const handleConfirmDelete = () => {
+    if (!alarmToDelete) return;
+    const removed = deleteAlarm(alarmToDelete.id);
+    setAlarmToDelete(null);
     if (removed) {
       toast.success(`Deleted "${removed.title}"`, {
         action: {
@@ -252,7 +256,7 @@ function AlarmsView({
             Alarms &amp; Reminders
           </h2>
           <p className="mt-0.5 text-[14px] text-ink-secondary">
-            Manage daily routines, recurring schedules, and persistent ring nudges.
+            {/* Manage daily routines, recurring schedules, and persistent ring nudges. */}
           </p>
         </div>
         <Button onClick={handleOpenCreate}>
@@ -529,8 +533,8 @@ function AlarmsView({
                         isRetrying
                           ? "bg-[#FFFBEB] text-[#D97706] border border-[#FDE68A]"
                           : alarm.is_active
-                          ? "bg-selected text-brand"
-                          : "bg-subtle text-ink-muted"
+                            ? "bg-selected text-brand"
+                            : "bg-subtle text-ink-muted"
                       )}
                     >
                       <Clock className="h-3 w-3" />
@@ -620,7 +624,7 @@ function AlarmsView({
                   </button>
                   <button
                     type="button"
-                    onClick={() => handleDelete(alarm)}
+                    onClick={() => setAlarmToDelete(alarm)}
                     aria-label={`Delete ${alarm.title}`}
                     className="inline-flex h-8 w-8 items-center justify-center rounded-[8px] text-ink-muted hover:bg-[#FFF1F2] hover:text-[#E11D48] cursor-pointer"
                   >
@@ -643,6 +647,19 @@ function AlarmsView({
             window.history.replaceState(null, "", "/alarms");
           }
         }}
+      />
+
+      <ConfirmDialog
+        open={Boolean(alarmToDelete)}
+        title="Delete this alarm?"
+        description={
+          alarmToDelete
+            ? `"${alarmToDelete.title}" will be removed from your schedule.`
+            : "This alarm will be removed."
+        }
+        confirmLabel="Delete Alarm"
+        onConfirm={handleConfirmDelete}
+        onCancel={() => setAlarmToDelete(null)}
       />
     </div>
   );

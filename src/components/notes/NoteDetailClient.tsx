@@ -16,9 +16,9 @@ import {
   CloudUpload,
   Copy,
   FileText,
-  Maximize2,
-  Minimize2,
   MoreHorizontal,
+  PanelLeftClose,
+  PanelLeftOpen,
   Pin,
   Plus,
   Save,
@@ -68,7 +68,7 @@ export function NoteDetailClient({ noteId }: { noteId: string }) {
   const getContentRef = useRef<(() => { json: NonNullable<Json>; text: string } | null) | null>(null);
 
   const [activePageId, setActivePageId] = useState<string | null>(null);
-  const [focusMode, setFocusMode] = useState(false);
+  const [railCollapsed, setRailCollapsed] = useState(false);
   const [pageMenuId, setPageMenuId] = useState<string | null>(null);
   const [noteMenuOpen, setNoteMenuOpen] = useState(false);
   const [linkedOpen, setLinkedOpen] = useState(true);
@@ -326,21 +326,6 @@ export function NoteDetailClient({ noteId }: { noteId: string }) {
 
           <button
             type="button"
-            onClick={() => setFocusMode((v) => !v)}
-            aria-label={focusMode ? "Show pages sidebar" : "Toggle focus mode"}
-            title={focusMode ? "Show pages rail" : "Focus mode"}
-            className={cn(
-              "hidden lg:inline-flex h-9 w-9 items-center justify-center rounded-[10px] border border-hairline transition-colors cursor-pointer",
-              focusMode
-                ? "bg-selected text-brand border-brand-tint-mid"
-                : "bg-surface text-ink-secondary hover:bg-subtle hover:text-ink"
-            )}
-          >
-            {focusMode ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
-          </button>
-
-          <button
-            type="button"
             onClick={() =>
               isDraft ? setDraftPinned((v) => !v) : togglePinNote(note!.id)
             }
@@ -402,21 +387,53 @@ export function NoteDetailClient({ noteId }: { noteId: string }) {
       {/* Main Split-Pane Editor Card */}
       <div className="rounded-[22px] border border-hairline bg-surface shadow-soft overflow-x-clip flex flex-col lg:flex-row min-h-[600px]">
         {/* Desktop Collapsible Pages Rail */}
-        {!focusMode && (
+        {railCollapsed ? (
+          <aside className="hidden lg:flex w-11 shrink-0 flex-col items-center border-r border-hairline bg-canvas/70 py-3 gap-2">
+            <button
+              type="button"
+              onClick={() => setRailCollapsed(false)}
+              aria-label="Expand pages rail"
+              title={`Show pages rail (${isDraft ? 1 : pages.length})`}
+              className="inline-flex h-8 w-8 items-center justify-center rounded-[8px] text-ink-muted hover:bg-subtle hover:text-ink cursor-pointer"
+            >
+              <PanelLeftOpen className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={handleAddPage}
+              aria-label="Add page"
+              title="Add new page"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-[8px] text-ink-secondary hover:bg-selected hover:text-brand cursor-pointer"
+            >
+              <Plus className="h-4 w-4" />
+            </button>
+          </aside>
+        ) : (
           <aside className="hidden lg:flex w-[220px] shrink-0 flex-col border-r border-hairline bg-canvas/70">
-            <div className="flex items-center justify-between px-4 py-3.5 border-b border-hairline">
+            <div className="flex items-center justify-between px-3.5 py-3 border-b border-hairline">
               <span className="font-heading text-[11.5px] font-bold uppercase tracking-wider text-ink-muted">
                 Pages ({isDraft ? 1 : pages.length})
               </span>
-              <button
-                type="button"
-                onClick={handleAddPage}
-                aria-label="Add page"
-                title="Add new page"
-                className="inline-flex h-6 w-6 items-center justify-center rounded-[7px] text-ink-secondary hover:bg-selected hover:text-brand cursor-pointer"
-              >
-                <Plus className="h-3.5 w-3.5" />
-              </button>
+              <div className="flex items-center gap-0.5">
+                <button
+                  type="button"
+                  onClick={handleAddPage}
+                  aria-label="Add page"
+                  title="Add new page"
+                  className="inline-flex h-6 w-6 items-center justify-center rounded-[7px] text-ink-secondary hover:bg-selected hover:text-brand cursor-pointer"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRailCollapsed(true)}
+                  aria-label="Collapse pages rail"
+                  title="Collapse pages rail"
+                  className="inline-flex h-6 w-6 items-center justify-center rounded-[7px] text-ink-muted hover:bg-subtle hover:text-ink cursor-pointer"
+                >
+                  <PanelLeftClose className="h-3.5 w-3.5" />
+                </button>
+              </div>
             </div>
 
             <div className="flex-1 overflow-y-auto p-2 space-y-0.5">
@@ -553,7 +570,7 @@ export function NoteDetailClient({ noteId }: { noteId: string }) {
           <div
             className={cn(
               "flex-1 min-w-0 w-full px-4 sm:px-7 lg:px-9 py-6 sm:py-8 mx-auto space-y-5",
-              focusMode ? "max-w-[880px]" : "max-w-[920px]"
+              "max-w-[920px]"
             )}
           >
             {/* Icon/Color Picker + Note Title */}

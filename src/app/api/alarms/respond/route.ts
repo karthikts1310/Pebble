@@ -66,6 +66,9 @@ export async function POST(request: Request) {
   if (!alarm) {
     return NextResponse.json({ error: "Alarm not found" }, { status: 404 });
   }
+  if (!alarm.is_active) {
+    return NextResponse.json({ ok: true, ignored: "alarm_paused" });
+  }
 
   const patch = buildAlarmResolutionUpdate(
     alarm as Alarm,

@@ -34,10 +34,15 @@ public class PebbleAlarmService extends Service {
     private static final long RING_DURATION_MS = 30_000L;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
+    private static volatile String currentRingingAlarmId = null;
     private MediaPlayer mediaPlayer;
     private Vibrator vibrator;
     private Runnable timeoutRunnable;
     private String activeAlarmId;
+
+    public static String getCurrentRingingAlarmId() {
+        return currentRingingAlarmId;
+    }
 
     @Override
     public void onCreate() {
@@ -69,6 +74,7 @@ public class PebbleAlarmService extends Service {
 
         stopRingingResources();
         activeAlarmId = alarmId;
+        currentRingingAlarmId = alarmId;
 
         String title = alarm.optString("title", "Alarm");
         String clockLabel = alarm.optString("clockLabel", "");
@@ -128,6 +134,10 @@ public class PebbleAlarmService extends Service {
     ) {
         long now = System.currentTimeMillis();
         JSONObject alarm = PebbleAlarmStore.findAlarm(this, alarmId);
+        // Do not retry or notify if the alarm was paused or deleted while ringing
+        if (alarm == null) {
+            return;
+        }
 
         if (repeatIntervalMins > 0 && retryCount < PebbleAlarmStore.MAX_RETRIES) {
             long nextRetryMs = now + repeatIntervalMins * 60_000L;
@@ -348,6 +358,8 @@ public class PebbleAlarmService extends Service {
                 nm.cancel(PebbleAlarmStore.missedNotifIdForAlarm(activeAlarmId));
             }
         }
+        activeAlarmId = null;
+        currentRingingAlarmId = null;
     }
 
     @Override

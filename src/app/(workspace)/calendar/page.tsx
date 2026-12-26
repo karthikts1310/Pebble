@@ -29,7 +29,7 @@ import {
   saveCalendarPrefs,
   shiftDateKey,
 } from "@/lib/calendar";
-import { cn, doesAlarmOccurOnDate, getLocalDateKey } from "@/lib/utils";
+import { cn, getLocalDateKey } from "@/lib/utils";
 import { useWorkspaceStore } from "@/store/workspace";
 import type { Alarm, CalendarEvent, DateFormatOption, Todo } from "@/types/database";
 
@@ -37,7 +37,6 @@ const FILTER_OPTIONS: Array<{ id: CalendarFilterType; label: string }> = [
   { id: "all", label: "All" },
   { id: "events", label: "Events" },
   { id: "tasks", label: "Tasks" },
-  { id: "alarms", label: "Reminders" },
 ];
 
 const MONTH_NAMES_SHORT = [
@@ -131,7 +130,6 @@ function CalendarView({
 }) {
   const calendarEvents = useWorkspaceStore((s) => s.calendarEvents);
   const todos = useWorkspaceStore((s) => s.todos);
-  const alarms = useWorkspaceStore((s) => s.alarms);
   const profile = useWorkspaceStore((s) => s.profile);
 
   const tz = profile?.timezone || undefined;
@@ -230,9 +228,10 @@ function CalendarView({
     [year, month, weekStart, todayKey]
   );
 
-  const showEvents = prefs.filter === "all" || prefs.filter === "events";
-  const showTasks = prefs.filter === "all" || prefs.filter === "tasks";
-  const showAlarms = prefs.filter === "all" || prefs.filter === "alarms";
+  const effectiveFilter = prefs.filter === "alarms" ? "all" : prefs.filter;
+  const showEvents = effectiveFilter === "all" || effectiveFilter === "events";
+  const showTasks = effectiveFilter === "all" || effectiveFilter === "tasks";
+  const showAlarms = false;
 
   const cellItemsByDate = useMemo(() => {
     const map = new Map<string, DayCellItems>();
@@ -274,20 +273,8 @@ function CalendarView({
       }
     }
 
-    for (const cell of gridDays) {
-      const entry = map.get(cell.dateKey)!;
-      entry.alarms = alarms.filter((a) => doesAlarmOccurOnDate(a, cell.date, tz));
-    }
-    if (!gridDays.some((g) => g.dateKey === selectedDateKey)) {
-      const [sy, sm, sd] = selectedDateKey.split("-").map((n) => Number.parseInt(n, 10));
-      const d = new Date(sy, sm - 1, sd, 12, 0, 0);
-      map.get(selectedDateKey)!.alarms = alarms.filter((a) =>
-        doesAlarmOccurOnDate(a, d, tz)
-      );
-    }
-
     return map;
-  }, [gridDays, selectedDateKey, calendarEvents, todos, alarms, tz]);
+  }, [gridDays, selectedDateKey, calendarEvents, todos, tz]);
 
   const monthStats = useMemo(() => {
     let eventCount = 0;
@@ -505,7 +492,7 @@ function CalendarView({
       <div className="flex flex-wrap items-center justify-between gap-2.5">
         <div className="inline-flex flex-wrap items-center gap-1 rounded-[12px] border border-hairline bg-surface p-1">
           {FILTER_OPTIONS.map((opt) => {
-            const active = prefs.filter === opt.id;
+            const active = effectiveFilter === opt.id;
             return (
               <button
                 key={opt.id}

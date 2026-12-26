@@ -2,6 +2,7 @@ package com.trexasoft.pebble.alarm;
 
 import android.Manifest;
 import android.app.AlarmManager;
+import android.app.NotificationManager;
 import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
@@ -19,6 +20,9 @@ import com.getcapacitor.annotation.Permission;
 import com.getcapacitor.annotation.PermissionCallback;
 import org.json.JSONArray;
 import org.json.JSONObject;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.Set;
 
 @CapacitorPlugin(
     name = "PebbleAlarm",
@@ -100,6 +104,19 @@ public class PebbleAlarmPlugin extends Plugin {
         call.resolve();
     }
 
+    private void cancelStoredTriggers(Context ctx, JSONArray previous, Set<String> keepIds) {
+        NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+        for (int i = 0; i < previous.length(); i++) {
+            JSONObject prev = previous.optJSONObject(i);
+            if (prev == null) continue;
+            String prevId = prev.optString("id", "");
+            PebbleAlarmStore.cancelTrigger(ctx, prevId);
+            if (!prevId.isEmpty() && !keepIds.contains(prevId) && nm != null) {
+                nm.cancel(PebbleAlarmStore.missedNotifIdForAlarm(prevId));
+            }
+        }
+    }
+
     @PluginMethod
     public void syncAlarms(PluginCall call) {
         Context ctx = getContext();
@@ -109,13 +126,24 @@ public class PebbleAlarmPlugin extends Plugin {
 
         PebbleAlarmStore.setAudioPrefs(ctx, soundEnabled, vibrationEnabled);
 
-        // Cancel previously stored alarms before replacing schedule
-        JSONArray previous = PebbleAlarmStore.loadAlarms(ctx);
-        for (int i = 0; i < previous.length(); i++) {
-            JSONObject prev = previous.optJSONObject(i);
-            if (prev != null) {
-                PebbleAlarmStore.cancelTrigger(ctx, prev.optString("id", ""));
+        Set<String> nextIds = new HashSet<>();
+        for (int i = 0; i < incoming.length(); i++) {
+            JSONObject obj = incoming.optJSONObject(i);
+            if (obj == null) continue;
+            String id = obj.optString("id", "");
+            long triggerAtMs = obj.optLong("triggerAtMs", -1L);
+            if (!id.isEmpty() && triggerAtMs > 0) {
+                nextIds.add(id);
             }
+        }
+
+        // Cancel previously stored triggers and clear missed notifications for paused/removed alarms
+        cancelStoredTriggers(ctx, PebbleAlarmStore.loadAlarms(ctx), nextIds);
+
+        // Stop ringing immediately if the currently ringing alarm was paused or deleted
+        String ringingId = PebbleAlarmService.getCurrentRingingAlarmId();
+        if (ringingId != null && !nextIds.contains(ringingId)) {
+            ctx.stopService(new Intent(ctx, PebbleAlarmService.class));
         }
 
         JSONArray nextStore = new JSONArray();
@@ -158,13 +186,7 @@ public class PebbleAlarmPlugin extends Plugin {
     @PluginMethod
     public void cancelAll(PluginCall call) {
         Context ctx = getContext();
-        JSONArray previous = PebbleAlarmStore.loadAlarms(ctx);
-        for (int i = 0; i < previous.length(); i++) {
-            JSONObject prev = previous.optJSONObject(i);
-            if (prev != null) {
-                PebbleAlarmStore.cancelTrigger(ctx, prev.optString("id", ""));
-            }
-        }
+        cancelStoredTriggers(ctx, PebbleAlarmStore.loadAlarms(ctx), Collections.emptySet());
         PebbleAlarmStore.saveAlarms(ctx, new JSONArray());
 
         ctx.stopService(new Intent(ctx, PebbleAlarmService.class));

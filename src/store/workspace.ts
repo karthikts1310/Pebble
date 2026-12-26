@@ -1324,20 +1324,18 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       oneTimeDate !== undefined ||
       (alarmPatch.is_active === true && !existing.is_active);
 
-    if (alarmPatch.is_active === false) {
-      if (alarmPatch.retry_count === undefined) merged.retry_count = 0;
-      if (alarmPatch.next_trigger_at === undefined) merged.next_trigger_at = null;
+    if (!merged.is_active) {
+      merged.retry_count = 0;
+      merged.next_trigger_at = null;
       void closeAlarmNotification(id);
     } else if (scheduleChanged && alarmPatch.next_trigger_at === undefined) {
       if (alarmPatch.retry_count === undefined) merged.retry_count = 0;
-      merged.next_trigger_at = merged.is_active
-        ? computeNextAlarmTriggerAt({
-            timeOfDay: merged.time_of_day,
-            rrule: merged.rrule,
-            timezone: merged.timezone,
-            oneTimeDate: merged.rrule ? null : oneTimeDate,
-          })
-        : null;
+      merged.next_trigger_at = computeNextAlarmTriggerAt({
+        timeOfDay: merged.time_of_day,
+        rrule: merged.rrule,
+        timezone: merged.timezone,
+        oneTimeDate: merged.rrule ? null : oneTimeDate,
+      });
     }
 
     set((state) => ({
@@ -1383,7 +1381,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
 
   snoozeAlarm: (id, minutes) => {
     const existing = get().alarms.find((a) => a.id === id);
-    if (!existing) return;
+    if (!existing || !existing.is_active) return;
     const snoozeMins = Math.max(1, Math.min(120, minutes ?? existing.snooze_minutes ?? 10));
     const now = new Date().toISOString();
     const snoozeIso = new Date(Date.now() + snoozeMins * 60_000).toISOString();
@@ -1402,6 +1400,15 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     const nowDate = new Date();
     const now = nowDate.toISOString();
     void closeAlarmNotification(id);
+
+    if (!existing.is_active) {
+      get().updateAlarm(id, {
+        is_active: false,
+        retry_count: 0,
+        next_trigger_at: null,
+      });
+      return;
+    }
 
     if (existing.rrule) {
       const nextIso = computeNextAlarmTriggerAt({
@@ -1429,7 +1436,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
 
   missAlarm: (id) => {
     const existing = get().alarms.find((a) => a.id === id);
-    if (!existing) return null;
+    if (!existing || !existing.is_active) return null;
     const repeatMins = existing.repeat_interval_mins ?? 0;
     const currentRetries = existing.retry_count ?? 0;
 
@@ -1485,8 +1492,32 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     const userId = get().userId;
     if (!userId) return;
     const now = new Date().toISOString();
+    let restoredNext = alarm.next_trigger_at;
+    let restoredActive = alarm.is_active;
+
+    if (!restoredActive) {
+      restoredNext = null;
+    } else if (
+      !restoredNext ||
+      new Date(restoredNext).getTime() <= Date.now()
+    ) {
+      if (alarm.rrule) {
+        restoredNext = computeNextAlarmTriggerAt({
+          timeOfDay: alarm.time_of_day,
+          rrule: alarm.rrule,
+          timezone: alarm.timezone,
+        });
+      } else {
+        restoredActive = false;
+        restoredNext = null;
+      }
+    }
+
     const restored: Alarm = {
       ...alarm,
+      is_active: restoredActive,
+      next_trigger_at: restoredNext,
+      retry_count: 0,
       deleted_at: null,
       updated_at: now,
     };
