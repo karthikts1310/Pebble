@@ -10,6 +10,7 @@ function TodosPageInner() {
     <TodosPageClient
       initialFilter={searchParams.get("filter") ?? undefined}
       initialQ={searchParams.get("q") ?? ""}
+      initialTodoId={searchParams.get("todoId") ?? undefined}
     />
   );
 }

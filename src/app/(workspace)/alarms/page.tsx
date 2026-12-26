@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useSearchParams } from "next/navigation";
+import { Suspense, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import {
   AlarmClock,
   Bell,
@@ -58,9 +59,11 @@ const FILTER_TABS: Array<{ id: AlarmFilterKey; label: string }> = [
   { id: "once", label: "One-time" },
 ];
 
-export default function AlarmsPage() {
+function AlarmsPageInner() {
+  const searchParams = useSearchParams();
   const userId = useWorkspaceStore((s) => s.userId);
   const hydrated = useWorkspaceStore((s) => s.hydrated);
+  const urlAlarmId = searchParams.get("alarmId") ?? undefined;
 
   if (!hydrated) {
     return (
@@ -72,20 +75,61 @@ export default function AlarmsPage() {
     );
   }
 
-  return <AlarmsView key={userId ?? "anon"} userId={userId} />;
+  return (
+    <AlarmsView
+      key={`${userId ?? "anon"}:${urlAlarmId ?? ""}`}
+      userId={userId}
+      initialAlarmId={urlAlarmId}
+    />
+  );
 }
 
-function AlarmsView({ userId }: { userId: string | null }) {
+export default function AlarmsPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="mx-auto max-w-3xl space-y-4 animate-pulse">
+          <div className="h-9 w-52 rounded-[10px] bg-subtle" />
+          <div className="h-11 w-full rounded-[12px] bg-surface border border-hairline" />
+          <div className="h-32 rounded-[16px] bg-surface border border-hairline" />
+        </div>
+      }
+    >
+      <AlarmsPageInner />
+    </Suspense>
+  );
+}
+
+function AlarmsView({
+  userId,
+  initialAlarmId,
+}: {
+  userId: string | null;
+  initialAlarmId?: string;
+}) {
   const alarms = useWorkspaceStore((s) => s.alarms);
   const profile = useWorkspaceStore((s) => s.profile);
   const toggleAlarm = useWorkspaceStore((s) => s.toggleAlarm);
   const deleteAlarm = useWorkspaceStore((s) => s.deleteAlarm);
   const restoreAlarm = useWorkspaceStore((s) => s.restoreAlarm);
 
-  const [prefs, setPrefs] = useState(() => loadAlarmsPrefs(userId));
+  const initialMatchedAlarm = useMemo(
+    () =>
+      initialAlarmId
+        ? alarms.find((a) => a.id === initialAlarmId) ?? null
+        : null,
+    [alarms, initialAlarmId]
+  );
+
+  const [prefs, setPrefs] = useState(() => {
+    const loaded = loadAlarmsPrefs(userId);
+    return initialMatchedAlarm ? { ...loaded, filter: "all" as AlarmFilterKey } : loaded;
+  });
   const [query, setQuery] = useState("");
-  const [editorOpen, setEditorOpen] = useState(false);
-  const [editingAlarm, setEditingAlarm] = useState<Alarm | null>(null);
+  const [editorOpen, setEditorOpen] = useState(() => Boolean(initialMatchedAlarm));
+  const [editingAlarm, setEditingAlarm] = useState<Alarm | null>(
+    () => initialMatchedAlarm
+  );
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [permOverride, setPermOverride] = useState<NotificationPermState | null>(null);
   const [nativePerms, setNativePerms] = useState<NativeAlarmPermissions | null>(null);
@@ -595,6 +639,9 @@ function AlarmsView({ userId }: { userId: string | null }) {
         onClose={() => {
           setEditorOpen(false);
           setEditingAlarm(null);
+          if (initialAlarmId && typeof window !== "undefined") {
+            window.history.replaceState(null, "", "/alarms");
+          }
         }}
       />
     </div>

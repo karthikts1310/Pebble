@@ -2,7 +2,7 @@
 
 import { App as CapacitorApp } from "@capacitor/app";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AlarmClock, BellOff, Check, Clock, Repeat } from "lucide-react";
+import { AlarmClock, BellOff, CalendarDays, Check, Clock, Repeat } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/Button";
 import {
@@ -22,7 +22,7 @@ import {
   requestPushPermissionAndSubscribe,
   showLocalNotification,
 } from "@/lib/push";
-import { describeRrule, formatTimeByPref, formatTimeOfDay } from "@/lib/utils";
+import { describeRrule, formatTimeByPref, formatTimeOfDay, getLocalDateKey } from "@/lib/utils";
 import { useWorkspaceStore } from "@/store/workspace";
 import type { SoundPreset, TimeFormatOption } from "@/types/database";
 
@@ -36,21 +36,25 @@ export function ReminderEngine() {
   const hydrated = useWorkspaceStore((s) => s.hydrated);
   const todos = useWorkspaceStore((s) => s.todos);
   const alarms = useWorkspaceStore((s) => s.alarms);
+  const calendarEvents = useWorkspaceStore((s) => s.calendarEvents);
   const profile = useWorkspaceStore((s) => s.profile);
 
   const updateTodo = useWorkspaceStore((s) => s.updateTodo);
   const toggleTodo = useWorkspaceStore((s) => s.toggleTodo);
+  const updateEvent = useWorkspaceStore((s) => s.updateEvent);
   const snoozeAlarm = useWorkspaceStore((s) => s.snoozeAlarm);
   const dismissAlarm = useWorkspaceStore((s) => s.dismissAlarm);
   const missAlarm = useWorkspaceStore((s) => s.missAlarm);
 
   const [ringingTodoId, setRingingTodoId] = useState<string | null>(null);
+  const [ringingEventId, setRingingEventId] = useState<string | null>(null);
   const [ringingAlarmId, setRingingAlarmId] = useState<string | null>(null);
   const [remainingSecs, setRemainingSecs] = useState(
     Math.round(ALARM_RING_DURATION_MS / 1000)
   );
 
   const firedTodoKeysRef = useRef<Set<string>>(new Set());
+  const firedEventKeysRef = useRef<Set<string>>(new Set());
   const firedAlarmKeysRef = useRef<Set<string>>(new Set());
   const pushSyncedRef = useRef(false);
 
@@ -68,6 +72,16 @@ export function ReminderEngine() {
             !t.is_completed &&
             !t.deleted_at &&
             t.reminder_type === "alarm"
+        ) ?? null
+      : null;
+
+  const ringingEvent =
+    !ringingAlarm && !ringingTodo && ringingEventId
+      ? calendarEvents.find(
+          (e) =>
+            e.id === ringingEventId &&
+            !e.deleted_at &&
+            e.reminder_type === "alarm"
         ) ?? null
       : null;
 
@@ -223,14 +237,66 @@ export function ReminderEngine() {
         });
       }
     }
+
+    // 3. Check due Calendar Event reminders
+    for (const evt of calendarEvents) {
+      if (
+        evt.deleted_at ||
+        evt.reminder_type === "none" ||
+        !evt.next_notify_at ||
+        evt.notified_at ||
+        firedEventKeysRef.current.has(`${evt.id}:${evt.next_notify_at}`)
+      ) {
+        continue;
+      }
+
+      const notifyMs = new Date(evt.next_notify_at).getTime();
+      if (Number.isNaN(notifyMs) || notifyMs > nowMs) continue;
+
+      firedEventKeysRef.current.add(`${evt.id}:${evt.next_notify_at}`);
+      const nowIso = new Date().toISOString();
+      updateEvent(evt.id, { notified_at: nowIso });
+
+      const evtClock = evt.all_day
+        ? "All-day event"
+        : `Starts at ${formatTimeByPref(evt.start_at, timeFormat, tz)}`;
+      const evtDateKey = getLocalDateKey(new Date(evt.start_at), tz);
+      const evtUrl = `/calendar?date=${evtDateKey}&eventId=${encodeURIComponent(evt.id)}`;
+
+      if (!nativeAndroid) {
+        void showLocalNotification({
+          title: evt.reminder_type === "alarm" ? `Event Alarm: ${evt.title}` : evt.title,
+          body: evt.description ? `${evtClock} · ${evt.description}` : evtClock,
+          url: evtUrl,
+          requireInteraction: evt.reminder_type === "alarm",
+          tag: `pebble-event-${evt.id}`,
+        });
+      }
+
+      if (vibrationEnabled) {
+        triggerAlarmVibration(evt.reminder_type === "alarm" ? "pulse" : "chime");
+      }
+
+      if (evt.reminder_type === "alarm") {
+        if (soundEnabled) playAlarmSoundPulse("chime");
+        setRingingEventId(evt.id);
+      } else {
+        if (soundEnabled) playAlarmSoundPulse("chime");
+        toast.info(`Event Reminder: ${evt.title}`, {
+          description: evtClock,
+        });
+      }
+    }
   }, [
     hydrated,
     nativeAndroid,
     alarms,
     todos,
+    calendarEvents,
     dismissAlarm,
     updateTodo,
     toggleTodo,
+    updateEvent,
     soundEnabled,
     vibrationEnabled,
     timeFormat,
@@ -287,14 +353,14 @@ export function ReminderEngine() {
     };
   }, [ringingAlarm, nativeAndroid, soundEnabled, vibrationEnabled, missAlarm]);
 
-  // Subtle repeat pulse while Task Alarm modal is open
+  // Subtle repeat pulse while Task or Event Alarm modal is open
   useEffect(() => {
-    if (!ringingTodo || !soundEnabled) return;
+    if ((!ringingTodo && !ringingEvent) || !soundEnabled) return;
     const timer = setInterval(() => {
       playAlarmSoundPulse("chime");
     }, 6000);
     return () => clearInterval(timer);
-  }, [ringingTodo, soundEnabled]);
+  }, [ringingTodo, ringingEvent, soundEnabled]);
 
   // Standalone Alarm Ringing Modal
   if (ringingAlarm) {
@@ -383,6 +449,63 @@ export function ReminderEngine() {
               Quick snooze 5m
             </button>
           )}
+        </div>
+      </div>
+    );
+  }
+
+  // Event Alarm Ringing Modal
+  if (!ringingTodo && ringingEvent) {
+    const handleEventSnooze = (mins: number) => {
+      updateEvent(ringingEvent.id, {
+        next_notify_at: computeSnoozeIso(mins),
+        notified_at: null,
+      });
+      toast.success(`Snoozed for ${mins} minutes`);
+      setRingingEventId(null);
+    };
+
+    return (
+      <div
+        className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center bg-[#14121F]/45 backdrop-blur-[3px] pt-[var(--pebble-safe-top)] sm:p-4"
+        role="alertdialog"
+        aria-modal="true"
+        aria-label="Event Alarm"
+      >
+        <div className="w-full sm:max-w-[420px] rounded-t-[24px] sm:rounded-[22px] border border-brand-tint-mid bg-surface p-6 shadow-pebble text-center space-y-5 pb-[max(1.5rem,var(--pebble-safe-bottom))]">
+          <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-brand-gradient text-white shadow-fab animate-pulse">
+            <CalendarDays className="h-8 w-8" />
+          </div>
+
+          <div className="space-y-1.5">
+            <p className="font-heading text-[11.5px] font-bold uppercase tracking-wider text-brand">
+              Event Reminder
+            </p>
+            <h3 className="font-heading text-[20px] font-bold text-ink leading-snug">
+              {ringingEvent.title}
+            </h3>
+            {ringingEvent.description && (
+              <p className="text-[13.5px] text-ink-secondary line-clamp-3">
+                {ringingEvent.description}
+              </p>
+            )}
+            <p className="inline-flex items-center gap-1 rounded-full bg-subtle px-3 py-1 font-mono text-[12px] font-medium text-ink-secondary tabular-nums">
+              <Clock className="h-3.5 w-3.5 text-brand" />
+              {ringingEvent.all_day
+                ? "All-day event"
+                : formatTimeByPref(ringingEvent.start_at, timeFormat, tz)}
+            </p>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2.5 pt-1">
+            <Button variant="secondary" onClick={() => handleEventSnooze(10)}>
+              Snooze 10m
+            </Button>
+            <Button variant="primary" onClick={() => setRingingEventId(null)}>
+              <Check className="h-4 w-4" />
+              Dismiss
+            </Button>
+          </div>
         </div>
       </div>
     );

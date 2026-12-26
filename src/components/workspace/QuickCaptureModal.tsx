@@ -141,6 +141,8 @@ function QuickCaptureDialog({ defaultType }: { defaultType: QuickCaptureType }) 
         description: body.trim(),
         startAt,
         allDay: !time,
+        reminderType,
+        reminderOffsetMins: reminderType === "none" ? 0 : offsetMins,
       });
       toast.success("Event added to calendar");
     } else {
@@ -311,29 +313,41 @@ function QuickCaptureDialog({ defaultType }: { defaultType: QuickCaptureType }) 
             )}
 
             {mode === "event" && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <div className="space-y-1 min-w-0">
-                  <label className="block text-[11.5px] font-semibold text-ink-secondary">
-                    Date
-                  </label>
-                  <input
-                    type="date"
-                    value={date}
-                    onChange={(e) => setDate(e.target.value)}
-                    className="h-10 w-full min-w-0 rounded-[10px] border border-hairline bg-surface px-3 text-[13.5px] text-ink focus:border-brand focus:outline-none"
-                  />
+              <div className="space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div className="space-y-1 min-w-0">
+                    <label className="block text-[11.5px] font-semibold text-ink-secondary">
+                      Date
+                    </label>
+                    <input
+                      type="date"
+                      value={date}
+                      onChange={(e) => setDate(e.target.value)}
+                      className="h-10 w-full min-w-0 rounded-[10px] border border-hairline bg-surface px-3 text-[13.5px] text-ink focus:border-brand focus:outline-none"
+                    />
+                  </div>
+                  <div className="space-y-1 min-w-0">
+                    <label className="block text-[11.5px] font-semibold text-ink-secondary">
+                      Time
+                    </label>
+                    <input
+                      type="time"
+                      value={time}
+                      onChange={(e) => setTime(e.target.value)}
+                      className="h-10 w-full min-w-0 rounded-[10px] border border-hairline bg-surface px-3 text-[13.5px] text-ink focus:border-brand focus:outline-none"
+                    />
+                  </div>
                 </div>
-                <div className="space-y-1 min-w-0">
-                  <label className="block text-[11.5px] font-semibold text-ink-secondary">
-                    Time
-                  </label>
-                  <input
-                    type="time"
-                    value={time}
-                    onChange={(e) => setTime(e.target.value)}
-                    className="h-10 w-full min-w-0 rounded-[10px] border border-hairline bg-surface px-3 text-[13.5px] text-ink focus:border-brand focus:outline-none"
-                  />
-                </div>
+
+                <ReminderControl
+                  reminderType={reminderType}
+                  offsetMins={offsetMins}
+                  dateStr={date || todayStr}
+                  timeStr={time}
+                  context="event"
+                  onChangeType={setReminderType}
+                  onChangeOffset={setOffsetMins}
+                />
               </div>
             )}
 

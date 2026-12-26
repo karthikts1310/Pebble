@@ -8,8 +8,14 @@ import {
   signAlarmActionToken,
 } from "@/lib/alarm-server";
 import { MAX_ALARM_RETRIES } from "@/lib/alarms";
-import { describeRrule, formatTimeByPref, formatTimeOfDay } from "@/lib/utils";
-import type { Alarm, PushSubscriptionRow, TimeFormatOption, Todo } from "@/types/database";
+import { describeRrule, formatTimeByPref, formatTimeOfDay, getLocalDateKey } from "@/lib/utils";
+import type {
+  Alarm,
+  CalendarEvent,
+  PushSubscriptionRow,
+  TimeFormatOption,
+  Todo,
+} from "@/types/database";
 
 const STALE_PUSH_WINDOW_MS = 2 * 60 * 60 * 1000;
 
@@ -52,27 +58,39 @@ async function handleDispatch(request: Request) {
   const nowIso = nowDate.toISOString();
   const nowMs = nowDate.getTime();
 
-  const [{ data: dueAlarms, error: alarmsErr }, { data: dueTodos, error: todosErr }] =
-    await Promise.all([
-      admin
-        .from("alarms")
-        .select("*")
-        .eq("is_active", true)
-        .is("deleted_at", null)
-        .not("next_trigger_at", "is", null)
-        .lte("next_trigger_at", nowIso)
-        .limit(100),
-      admin
-        .from("todos")
-        .select("*")
-        .eq("is_completed", false)
-        .is("deleted_at", null)
-        .neq("reminder_type", "none")
-        .is("notified_at", null)
-        .not("next_notify_at", "is", null)
-        .lte("next_notify_at", nowIso)
-        .limit(100),
-    ]);
+  const [
+    { data: dueAlarms, error: alarmsErr },
+    { data: dueTodos, error: todosErr },
+    { data: dueEvents, error: eventsErr },
+  ] = await Promise.all([
+    admin
+      .from("alarms")
+      .select("*")
+      .eq("is_active", true)
+      .is("deleted_at", null)
+      .not("next_trigger_at", "is", null)
+      .lte("next_trigger_at", nowIso)
+      .limit(100),
+    admin
+      .from("todos")
+      .select("*")
+      .eq("is_completed", false)
+      .is("deleted_at", null)
+      .neq("reminder_type", "none")
+      .is("notified_at", null)
+      .not("next_notify_at", "is", null)
+      .lte("next_notify_at", nowIso)
+      .limit(100),
+    admin
+      .from("calendar_events")
+      .select("*")
+      .is("deleted_at", null)
+      .neq("reminder_type", "none")
+      .is("notified_at", null)
+      .not("next_notify_at", "is", null)
+      .lte("next_notify_at", nowIso)
+      .limit(100),
+  ]);
 
   if (alarmsErr) {
     return NextResponse.json({ error: alarmsErr.message }, { status: 500 });
@@ -80,16 +98,30 @@ async function handleDispatch(request: Request) {
   if (todosErr) {
     return NextResponse.json({ error: todosErr.message }, { status: 500 });
   }
+  if (eventsErr) {
+    return NextResponse.json({ error: eventsErr.message }, { status: 500 });
+  }
 
   const alarmRows = (dueAlarms ?? []) as Alarm[];
   const todoRows = (dueTodos ?? []) as Todo[];
+  const eventRows = (dueEvents ?? []) as CalendarEvent[];
 
-  if (alarmRows.length === 0 && todoRows.length === 0) {
-    return NextResponse.json({ ok: true, alarmsProcessed: 0, todosProcessed: 0, sent: 0 });
+  if (alarmRows.length === 0 && todoRows.length === 0 && eventRows.length === 0) {
+    return NextResponse.json({
+      ok: true,
+      alarmsProcessed: 0,
+      todosProcessed: 0,
+      eventsProcessed: 0,
+      sent: 0,
+    });
   }
 
   const userIds = Array.from(
-    new Set([...alarmRows.map((a) => a.user_id), ...todoRows.map((t) => t.user_id)])
+    new Set([
+      ...alarmRows.map((a) => a.user_id),
+      ...todoRows.map((t) => t.user_id),
+      ...eventRows.map((e) => e.user_id),
+    ])
   );
 
   const [{ data: subs }, { data: profiles }] = await Promise.all([
@@ -119,6 +151,7 @@ async function handleDispatch(request: Request) {
   let totalRemoved = 0;
   let alarmsProcessed = 0;
   let todosProcessed = 0;
+  let eventsProcessed = 0;
 
   // 1. Dispatch due alarms & advance/retry state
   for (const alarm of alarmRows) {
@@ -219,10 +252,49 @@ async function handleDispatch(request: Request) {
     todosProcessed++;
   }
 
+  // 3. Dispatch due Calendar Event reminders & mark notified_at
+  for (const evt of eventRows) {
+    const notifyMs = evt.next_notify_at
+      ? new Date(evt.next_notify_at).getTime()
+      : nowMs;
+    const isStale = Number.isNaN(notifyMs) || nowMs - notifyMs > STALE_PUSH_WINDOW_MS;
+
+    if (!isStale) {
+      const targets = subsByUser.get(evt.user_id) ?? [];
+      if (targets.length > 0) {
+        const pref = prefByUser.get(evt.user_id);
+        const timeFormat = pref?.timeFormat ?? "12h";
+        const tz = pref?.timezone;
+        const startClock = evt.all_day
+          ? "All-day event"
+          : `Starts at ${formatTimeByPref(evt.start_at, timeFormat, tz)}`;
+        const dateKey = getLocalDateKey(new Date(evt.start_at), tz);
+
+        const pushRes = await sendWebPushToTargets(admin, targets, {
+          kind: "todo",
+          todoId: evt.id,
+          title:
+            evt.reminder_type === "alarm" ? `Event Alarm: ${evt.title}` : evt.title,
+          body: evt.description ? `${startClock} · ${evt.description}` : startClock,
+          url: `/calendar?date=${dateKey}&eventId=${encodeURIComponent(evt.id)}`,
+          tag: `pebble-event-${evt.id}`,
+          renotify: evt.reminder_type === "alarm",
+          requireInteraction: evt.reminder_type === "alarm",
+        });
+        totalSent += pushRes.sent;
+        totalRemoved += pushRes.removed;
+      }
+    }
+
+    await admin.from("calendar_events").update({ notified_at: nowIso }).eq("id", evt.id);
+    eventsProcessed++;
+  }
+
   return NextResponse.json({
     ok: true,
     alarmsProcessed,
     todosProcessed,
+    eventsProcessed,
     sent: totalSent,
     removedExpiredSubscriptions: totalRemoved,
   });

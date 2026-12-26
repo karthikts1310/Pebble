@@ -5,8 +5,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { AlarmClock, CalendarDays, CheckSquare, FileText, Search, X } from "lucide-react";
 import { noteHref } from "@/lib/routes";
 import { useWorkspaceStore } from "@/store/workspace";
-import { cn, formatTimeOfDay } from "@/lib/utils";
-import type { TimeFormatOption } from "@/types/database";
+import { cn, formatDateByPref, formatTimeOfDay, getLocalDateKey } from "@/lib/utils";
+import type { DateFormatOption, TimeFormatOption } from "@/types/database";
 
 interface SearchHit {
   id: string;
@@ -30,7 +30,10 @@ function GlobalSearchDialog() {
   const todos = useWorkspaceStore((s) => s.todos);
   const calendarEvents = useWorkspaceStore((s) => s.calendarEvents);
   const alarms = useWorkspaceStore((s) => s.alarms);
-  const timeFormat = (useWorkspaceStore((s) => s.profile?.time_format) ?? "12h") as TimeFormatOption;
+  const profile = useWorkspaceStore((s) => s.profile);
+  const tz = profile?.timezone || undefined;
+  const dateFormat = (profile?.date_format ?? "MMM D, YYYY") as DateFormatOption;
+  const timeFormat = (profile?.time_format ?? "12h") as TimeFormatOption;
 
   const [query, setQuery] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
@@ -67,15 +70,12 @@ function GlobalSearchDialog() {
 
     for (const todo of todos) {
       if (!q || todo.title.toLowerCase().includes(q) || todo.details.toLowerCase().includes(q)) {
-        const encoded = encodeURIComponent(todo.title);
         results.push({
           id: `todo:${todo.id}`,
           group: "Tasks",
           title: todo.title,
           subtitle: todo.is_completed ? "Completed task" : "Task",
-          href: todo.is_completed
-            ? `/todos?filter=completed&q=${encoded}`
-            : `/todos?q=${encoded}`,
+          href: `/todos?todoId=${encodeURIComponent(todo.id)}`,
         });
       }
       if (results.length >= 34) break;
@@ -83,12 +83,15 @@ function GlobalSearchDialog() {
 
     for (const evt of calendarEvents) {
       if (!q || evt.title.toLowerCase().includes(q) || evt.description.toLowerCase().includes(q)) {
+        const evtKey = getLocalDateKey(new Date(evt.start_at), tz);
         results.push({
           id: `event:${evt.id}`,
           group: "Events",
           title: evt.title,
-          subtitle: evt.all_day ? "All-day event" : new Date(evt.start_at).toLocaleDateString(),
-          href: "/calendar",
+          subtitle: evt.all_day
+            ? `All-day · ${formatDateByPref(evt.start_at, dateFormat, tz)}`
+            : formatDateByPref(evt.start_at, dateFormat, tz),
+          href: `/calendar?date=${evtKey}&eventId=${encodeURIComponent(evt.id)}`,
         });
       }
       if (results.length >= 42) break;
@@ -101,14 +104,14 @@ function GlobalSearchDialog() {
           group: "Reminders",
           title: alarm.title,
           subtitle: formatTimeOfDay(alarm.time_of_day, timeFormat),
-          href: "/alarms",
+          href: `/alarms?alarmId=${encodeURIComponent(alarm.id)}`,
         });
       }
       if (results.length >= 48) break;
     }
 
     return q ? results : results.slice(0, 8);
-  }, [query, notes, notePages, todos, calendarEvents, alarms, timeFormat]);
+  }, [query, notes, notePages, todos, calendarEvents, alarms, timeFormat, dateFormat, tz]);
 
   const navigateHit = (hit: SearchHit) => {
     setOpen(false);

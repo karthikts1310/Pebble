@@ -78,6 +78,10 @@ export type Database = {
           description: string;
           end_at: string | null;
           id: string;
+          next_notify_at: string | null;
+          notified_at: string | null;
+          reminder_offset_mins: number;
+          reminder_type: string;
           start_at: string;
           title: string;
           updated_at: string;
@@ -91,6 +95,10 @@ export type Database = {
           description?: string;
           end_at?: string | null;
           id?: string;
+          next_notify_at?: string | null;
+          notified_at?: string | null;
+          reminder_offset_mins?: number;
+          reminder_type?: string;
           start_at: string;
           title: string;
           updated_at?: string;
@@ -104,6 +112,10 @@ export type Database = {
           description?: string;
           end_at?: string | null;
           id?: string;
+          next_notify_at?: string | null;
+          notified_at?: string | null;
+          reminder_offset_mins?: number;
+          reminder_type?: string;
           start_at?: string;
           title?: string;
           updated_at?: string;

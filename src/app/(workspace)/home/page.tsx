@@ -35,7 +35,9 @@ import {
   formatTimeOfDay,
   getFirstName,
   getGreeting,
+  getLocalDateKey,
   getTimeMinutes,
+  getWallPartsInZone,
   isOverdueInTz,
   isSameDayInTz,
 } from "@/lib/utils";
@@ -111,15 +113,18 @@ export default function HomeDashboardPage() {
       meta?: string;
     }> = [];
 
+    const todayKey = getLocalDateKey(today, timeZone);
+
     for (const evt of todayEvents) {
       const d = new Date(evt.start_at);
+      const wall = getWallPartsInZone(d, timeZone);
       items.push({
         id: `evt:${evt.id}`,
         type: "event",
-        timeSort: evt.all_day ? -1 : d.getHours() * 60 + d.getMinutes(),
+        timeSort: evt.all_day ? -1 : wall.hour * 60 + wall.minute,
         timeLabel: evt.all_day ? "All day" : formatTimeByPref(d, timeFormat, timeZone),
         title: evt.title,
-        href: "/calendar",
+        href: `/calendar?date=${todayKey}&eventId=${encodeURIComponent(evt.id)}`,
         meta: "Event",
       });
     }
@@ -127,13 +132,14 @@ export default function HomeDashboardPage() {
     for (const todo of pendingTodayTodos) {
       if (todo.due_at && todo.has_time) {
         const d = new Date(todo.due_at);
+        const wall = getWallPartsInZone(d, timeZone);
         items.push({
           id: `todo:${todo.id}`,
           type: "todo",
-          timeSort: d.getHours() * 60 + d.getMinutes(),
+          timeSort: wall.hour * 60 + wall.minute,
           timeLabel: formatTimeByPref(d, timeFormat, timeZone),
           title: todo.title,
-          href: "/todos",
+          href: `/todos?todoId=${encodeURIComponent(todo.id)}`,
           meta: "To-Do",
         });
       }
@@ -146,13 +152,13 @@ export default function HomeDashboardPage() {
         timeSort: getTimeMinutes(alarm.time_of_day),
         timeLabel: formatTimeOfDay(alarm.time_of_day, timeFormat),
         title: alarm.title,
-        href: "/alarms",
+        href: `/alarms?alarmId=${encodeURIComponent(alarm.id)}`,
         meta: describeRrule(alarm.rrule),
       });
     }
 
     return items.sort((a, b) => a.timeSort - b.timeSort).slice(0, 6);
-  }, [todayEvents, pendingTodayTodos, todayActiveAlarms, timeFormat, timeZone]);
+  }, [today, todayEvents, pendingTodayTodos, todayActiveAlarms, timeFormat, timeZone]);
 
   const recentNotes = useMemo(() => {
     const sorted = [...notes].sort((a, b) => {

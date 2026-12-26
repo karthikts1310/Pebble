@@ -69,9 +69,14 @@ function normalizeFilter(raw: string | undefined): TodoFilterKey | null {
 interface TodosPageClientProps {
   initialFilter?: string;
   initialQ?: string;
+  initialTodoId?: string;
 }
 
-export function TodosPageClient({ initialFilter, initialQ = "" }: TodosPageClientProps) {
+export function TodosPageClient({
+  initialFilter,
+  initialQ = "",
+  initialTodoId,
+}: TodosPageClientProps) {
   const userId = useWorkspaceStore((s) => s.userId);
   const hydrated = useWorkspaceStore((s) => s.hydrated);
   const urlFilter = normalizeFilter(initialFilter);
@@ -88,10 +93,11 @@ export function TodosPageClient({ initialFilter, initialQ = "" }: TodosPageClien
 
   return (
     <TodosView
-      key={`${userId ?? "anon"}:${urlFilter ?? ""}:${initialQ}`}
+      key={`${userId ?? "anon"}:${urlFilter ?? ""}:${initialQ}:${initialTodoId ?? ""}`}
       userId={userId}
       urlFilter={urlFilter}
       initialQuery={initialQ}
+      initialTodoId={initialTodoId}
     />
   );
 }
@@ -108,10 +114,12 @@ function TodosView({
   userId,
   urlFilter,
   initialQuery,
+  initialTodoId,
 }: {
   userId: string | null;
   urlFilter: TodoFilterKey | null;
   initialQuery: string;
+  initialTodoId?: string;
 }) {
   const todos = useWorkspaceStore((s) => s.todos);
   const todoGroups = useWorkspaceStore((s) => s.todoGroups);
@@ -125,10 +133,22 @@ function TodosView({
   const clearCompletedTodos = useWorkspaceStore((s) => s.clearCompletedTodos);
 
   const savedInitial = useMemo(() => loadTodosPrefs(userId), [userId]);
+  const initialMatchedTodo = useMemo(
+    () =>
+      initialTodoId
+        ? todos.find((t) => t.id === initialTodoId) ?? null
+        : null,
+    [todos, initialTodoId]
+  );
 
   const [prefs, setPrefs] = useState<TodosPagePrefs>(() => ({
     ...savedInitial,
-    filter: urlFilter ?? savedInitial.filter,
+    filter: initialMatchedTodo
+      ? initialMatchedTodo.is_completed
+        ? "completed"
+        : "all"
+      : urlFilter ?? savedInitial.filter,
+    priorityFilter: initialMatchedTodo ? null : savedInitial.priorityFilter,
   }));
 
   const activeFilter = prefs.filter;
@@ -175,8 +195,10 @@ function TodosView({
   const [inlineReminder, setInlineReminder] = useState<ReminderType>("none");
 
   // Modal state
-  const [modalOpen, setModalOpen] = useState(false);
-  const [editingTodo, setEditingTodo] = useState<Todo | null>(null);
+  const [modalOpen, setModalOpen] = useState(() => Boolean(initialMatchedTodo));
+  const [editingTodo, setEditingTodo] = useState<Todo | null>(
+    () => initialMatchedTodo
+  );
   const [modalInitialTitle, setModalInitialTitle] = useState("");
   const [modalInitialGroupId, setModalInitialGroupId] = useState<string | null>(null);
 
@@ -1334,6 +1356,9 @@ function TodosView({
           setEditingTodo(null);
           setModalInitialTitle("");
           setModalInitialGroupId(null);
+          if (initialTodoId) {
+            syncUrlParams(activeFilter, initialQuery ? query : "");
+          }
         }}
         todo={editingTodo}
         mode={editingTodo ? "edit" : "create"}

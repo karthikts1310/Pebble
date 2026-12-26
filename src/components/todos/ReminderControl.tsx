@@ -22,6 +22,7 @@ interface ReminderControlProps {
   offsetMins: number;
   dateStr?: string;
   timeStr: string;
+  context?: "todo" | "event";
   onChangeType: (next: ReminderType) => void;
   onChangeOffset: (mins: number) => void;
 }
@@ -31,6 +32,7 @@ export function ReminderControl({
   offsetMins,
   dateStr,
   timeStr,
+  context = "todo",
   onChangeType,
   onChangeOffset,
 }: ReminderControlProps) {
@@ -147,7 +149,7 @@ export function ReminderControl({
           >
             {[0, 10, 30, 60].map((mins) => (
               <option key={mins} value={mins}>
-                {formatReminderOffsetOption(mins, timeStr, timeFormat)}
+                {formatReminderOffsetOption(mins, timeStr, timeFormat, context)}
               </option>
             ))}
           </select>
@@ -156,8 +158,9 @@ export function ReminderControl({
             <p className="flex items-start gap-1.5 text-[11px] leading-snug text-ink-muted">
               <Clock className="h-3 w-3 shrink-0 mt-0.5 text-brand" />
               <span>
-                No due time chosen — Pebble triggers reminders at 9:00 AM by default. Set a due
-                time above to customize the exact clock time.
+                {context === "event"
+                  ? "All-day event — Pebble triggers reminders at 9:00 AM by default. Turn off All-day above to set an exact clock time."
+                  : "No due time chosen — Pebble triggers reminders at 9:00 AM by default. Set a due time above to customize the exact clock time."}
               </span>
             </p>
           )}

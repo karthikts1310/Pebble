@@ -66,6 +66,8 @@ interface CreateEventInput {
   allDay?: boolean;
   description?: string;
   color?: string;
+  reminderType?: ReminderType;
+  reminderOffsetMins?: number;
 }
 
 interface CreateAlarmInput {
@@ -200,6 +202,16 @@ function normalizeAlarmRow(a: Alarm): Alarm {
   };
 }
 
+function normalizeEventRow(e: CalendarEvent): CalendarEvent {
+  return {
+    ...e,
+    reminder_type: e.reminder_type ?? "none",
+    reminder_offset_mins: e.reminder_offset_mins ?? 0,
+    next_notify_at: e.next_notify_at ?? null,
+    notified_at: e.notified_at ?? null,
+  };
+}
+
 function filterActive<T extends { deleted_at: string | null }>(rows: T[]): T[] {
   return rows.filter((row) => !row.deleted_at);
 }
@@ -292,9 +304,9 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       alarms: filterActive(alarms)
         .map(normalizeAlarmRow)
         .sort((a, b) => a.time_of_day.localeCompare(b.time_of_day)),
-      calendarEvents: filterActive(calendarEvents).sort((a, b) =>
-        a.start_at.localeCompare(b.start_at)
-      ),
+      calendarEvents: filterActive(calendarEvents)
+        .map(normalizeEventRow)
+        .sort((a, b) => a.start_at.localeCompare(b.start_at)),
       pendingCount,
       lastSyncedAt: lastMeta?.value ?? null,
       sidebarCollapsed: savedCollapsed,
@@ -396,9 +408,9 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       alarms: mergeSlice("alarms", state.alarms, alarms)
         .map(normalizeAlarmRow)
         .sort((a, b) => a.time_of_day.localeCompare(b.time_of_day)),
-      calendarEvents: mergeSlice("calendar_events", state.calendarEvents, calendarEvents).sort(
-        (a, b) => a.start_at.localeCompare(b.start_at)
-      ),
+      calendarEvents: mergeSlice("calendar_events", state.calendarEvents, calendarEvents)
+        .map(normalizeEventRow)
+        .sort((a, b) => a.start_at.localeCompare(b.start_at)),
       syncStatus: result.status,
       lastSyncedAt: result.lastSyncedAt,
       pendingCount: pendingQueue.length,
@@ -1080,10 +1092,19 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     allDay = false,
     description = "",
     color = "#0EA5E9",
+    reminderType = "none",
+    reminderOffsetMins = 0,
   }) => {
     const userId = get().userId;
     if (!userId || !title.trim()) return null;
     const now = new Date().toISOString();
+    const resolvedOffset = reminderType === "none" ? 0 : Math.max(0, reminderOffsetMins);
+    const nextNotifyAt = computeTodoNextNotifyAt(
+      startAt,
+      reminderType,
+      resolvedOffset,
+      false
+    );
     const event: CalendarEvent = {
       id: generateId(),
       user_id: userId,
@@ -1093,6 +1114,10 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       end_at: endAt,
       all_day: allDay,
       color,
+      reminder_type: reminderType,
+      reminder_offset_mins: resolvedOffset,
+      next_notify_at: nextNotifyAt,
+      notified_at: null,
       deleted_at: null,
       created_at: now,
       updated_at: now,
@@ -1112,7 +1137,11 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       event as unknown as Record<string, unknown>,
       now
     );
-    scheduleSync(get);
+    if (nextNotifyAt && typeof navigator !== "undefined" && navigator.onLine) {
+      scheduleFollowUpSync(get, 800);
+    } else {
+      scheduleSync(get);
+    }
     return event;
   },
 
@@ -1121,23 +1150,56 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     const existing = get().calendarEvents.find((e) => e.id === id);
     if (!userId || !existing) return;
     const now = new Date().toISOString();
-    const updated: CalendarEvent = { ...existing, ...patch, updated_at: now };
+    const merged: CalendarEvent = { ...existing, ...patch, updated_at: now };
+
+    if (
+      patch.start_at !== undefined ||
+      patch.reminder_type !== undefined ||
+      patch.reminder_offset_mins !== undefined
+    ) {
+      if (merged.reminder_type === "none") {
+        merged.reminder_offset_mins = 0;
+      }
+      if (patch.next_notify_at === undefined) {
+        merged.next_notify_at = computeTodoNextNotifyAt(
+          merged.start_at,
+          merged.reminder_type,
+          merged.reminder_offset_mins,
+          false
+        );
+      }
+      if (patch.notified_at === undefined) {
+        const isPast = merged.next_notify_at
+          ? new Date(merged.next_notify_at).getTime() < Date.now() - 60_000
+          : false;
+        merged.notified_at = isPast ? existing.notified_at : null;
+      }
+    }
+
     set((state) => ({
       calendarEvents: state.calendarEvents
-        .map((e) => (e.id === id ? updated : e))
+        .map((e) => (e.id === id ? merged : e))
         .sort((a, b) => a.start_at.localeCompare(b.start_at)),
       pendingCount: state.pendingCount + 1,
     }));
     const db = getLocalDb();
-    void db.calendar_events.put(updated);
+    void db.calendar_events.put(merged);
     void enqueueUpsert(
       userId,
       "calendar_events",
       id,
-      updated as unknown as Record<string, unknown>,
+      merged as unknown as Record<string, unknown>,
       now
     );
-    scheduleSync(get);
+    if (
+      (existing.next_notify_at || merged.next_notify_at) &&
+      typeof navigator !== "undefined" &&
+      navigator.onLine
+    ) {
+      scheduleFollowUpSync(get, 800);
+    } else {
+      scheduleSync(get);
+    }
   },
 
   deleteEvent: (id) => {
@@ -1145,7 +1207,12 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     const existing = get().calendarEvents.find((e) => e.id === id);
     if (!userId || !existing) return;
     const now = new Date().toISOString();
-    const deleted: CalendarEvent = { ...existing, deleted_at: now, updated_at: now };
+    const deleted: CalendarEvent = {
+      ...existing,
+      next_notify_at: null,
+      deleted_at: now,
+      updated_at: now,
+    };
     set((state) => ({
       calendarEvents: state.calendarEvents.filter((e) => e.id !== id),
       pendingCount: state.pendingCount + 1,
@@ -1159,7 +1226,11 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       deleted as unknown as Record<string, unknown>,
       now
     );
-    scheduleSync(get);
+    if (existing.next_notify_at && typeof navigator !== "undefined" && navigator.onLine) {
+      scheduleFollowUpSync(get, 800);
+    } else {
+      scheduleSync(get);
+    }
   },
 
   createAlarm: ({

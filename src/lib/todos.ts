@@ -367,11 +367,17 @@ export function getTriggerClockLabel(
 export function formatReminderOffsetOption(
   offsetMins: number,
   timeStr: string,
-  timeFormat: TimeFormatOption = "12h"
+  timeFormat: TimeFormatOption = "12h",
+  context: "todo" | "event" = "todo"
 ): string {
   const clock = getTriggerClockLabel(timeStr, offsetMins, timeFormat);
   const isDefault = !timeStr;
   if (offsetMins <= 0) {
+    if (context === "event") {
+      return isDefault
+        ? `At event morning (${clock} default)`
+        : `At event time (${clock})`;
+    }
     return isDefault
       ? `At due date morning (${clock} default)`
       : `At due time (${clock})`;
