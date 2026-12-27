@@ -23,11 +23,13 @@ import { Button } from "@/components/ui/Button";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import {
   ALARM_SOUND_PRESETS,
+  DEFAULT_ALARM_SOUND_PRESET,
   formatNextTriggerCountdown,
   loadAlarmsPrefs,
   MAX_ALARM_RETRIES,
   playAlarmSoundPulse,
   saveAlarmsPrefs,
+  stopAlarmSound,
   triggerAlarmVibration,
   type AlarmFilterKey,
 } from "@/lib/alarms";
@@ -159,7 +161,10 @@ function AlarmsView({
   // Refresh relative countdown labels cleanly every 30s
   useEffect(() => {
     const timer = setInterval(() => setNowMs(Date.now()), 30_000);
-    return () => clearInterval(timer);
+    return () => {
+      clearInterval(timer);
+      stopAlarmSound();
+    };
   }, []);
 
   const updateFilter = (filter: AlarmFilterKey) => {
@@ -245,7 +250,7 @@ function AlarmsView({
   };
 
   const getSoundLabel = (preset: string) =>
-    ALARM_SOUND_PRESETS.find((p) => p.id === preset)?.label ?? "Calm Chime";
+    ALARM_SOUND_PRESETS.find((p) => p.id === preset)?.label ?? "Modern Reminder";
 
   return (
     <div className="mx-auto max-w-3xl space-y-5">
@@ -496,7 +501,7 @@ function AlarmsView({
               nowMs
             );
             const isRetrying = alarm.is_active && (alarm.retry_count ?? 0) > 0;
-            const soundPreset = (alarm.sound_preset as SoundPreset) || "chime";
+            const soundPreset = (alarm.sound_preset as SoundPreset) || DEFAULT_ALARM_SOUND_PRESET;
 
             return (
               <div
@@ -586,7 +591,7 @@ function AlarmsView({
                   <button
                     type="button"
                     onClick={() => {
-                      playAlarmSoundPulse(soundPreset);
+                      playAlarmSoundPulse(soundPreset, { previewMs: 8000 });
                       triggerAlarmVibration(soundPreset);
                     }}
                     title="Preview alarm tone"

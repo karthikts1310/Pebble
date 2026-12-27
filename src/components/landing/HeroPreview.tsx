@@ -1,6 +1,6 @@
 "use client";
 
-import { Bell, CalendarDays, Check, FileText, Pin } from "lucide-react";
+import { Bell, CalendarDays, Check, FileText, Mic, Pin, Sparkles } from "lucide-react";
 
 const MINI_DAYS = [
   { d: 14, active: false },
@@ -69,7 +69,7 @@ export function HeroPreview() {
           {/* Sample note content */}
           <div className="mt-4 space-y-2.5">
             <p className="text-[13.5px] leading-relaxed text-ink-secondary">
-              Keep Pebble fast, calm, and distraction-free across desktop and Android.
+              Keep Pebble fast, calm, and distraction-free across Web and Android.
             </p>
             <div className="space-y-2 pt-1">
               <div className="flex items-center gap-2.5">
@@ -80,10 +80,15 @@ export function HeroPreview() {
                   Finalize visual tokens &amp; light palette
                 </span>
               </div>
-              <div className="flex items-center gap-2.5">
-                <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-[5px] border border-border-strong bg-white" />
-                <span className="text-[13px] font-medium text-ink">
-                  Draft onboarding welcome notes
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-[5px] border border-border-strong bg-white" />
+                  <span className="truncate text-[13px] font-medium text-ink">
+                    Draft onboarding welcome notes
+                  </span>
+                </div>
+                <span className="shrink-0 rounded-full bg-selected px-2 py-0.5 font-heading text-[10px] font-semibold text-brand">
+                  In To-Do
                 </span>
               </div>
               <div className="flex items-center gap-2.5">
@@ -177,10 +182,30 @@ export function HeroPreview() {
               <div className="min-w-0">
                 <p className="truncate text-[11.5px] font-semibold text-ink">Weekly Review</p>
                 <p className="font-mono text-[10px] text-ink-muted tabular-nums">
-                  05:00 PM · Recurring
+                  05:00 PM · Modern Reminder
                 </p>
               </div>
             </div>
+          </div>
+        </div>
+
+        {/* Compact Pebble Command Bar */}
+        <div className="flex items-center justify-between gap-3 rounded-[15px] border border-hairline bg-white px-4 py-2.5 shadow-soft">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-brand-gradient text-white">
+              <Sparkles className="h-3.5 w-3.5" />
+            </span>
+            <p className="truncate text-[12.5px] text-ink-secondary">
+              &ldquo;Remind me to stretch daily at 8 AM&rdquo;
+            </p>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-subtle text-ink-secondary">
+              <Mic className="h-3 w-3" />
+            </span>
+            <span className="rounded-full bg-[#ECFDF3] px-2.5 py-0.5 font-heading text-[10.5px] font-semibold text-[#12B76A]">
+              Alarm set
+            </span>
           </div>
         </div>
       </div>

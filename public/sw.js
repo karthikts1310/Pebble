@@ -1,10 +1,11 @@
-const CACHE_NAME = "pebble-shell-v2";
+const CACHE_NAME = "pebble-shell-v3";
 const STATIC_ASSETS = [
   "/manifest.webmanifest",
   "/favicon.png",
   "/icons/pebble-logo.png",
   "/icons/icon-192x192.png",
   "/icons/icon-512x512.png",
+  "/sounds/modern-reminder.mp3",
 ];
 
 self.addEventListener("install", (event) => {
@@ -46,11 +47,13 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Cache-first for static icons/assets
+  // Cache-first for static icons/assets and alarm sounds
   if (
     url.pathname.startsWith("/icons/") ||
+    url.pathname.startsWith("/sounds/") ||
     url.pathname.endsWith(".png") ||
-    url.pathname.endsWith(".ico")
+    url.pathname.endsWith(".ico") ||
+    url.pathname.endsWith(".mp3")
   ) {
     event.respondWith(
       caches.match(request).then(

@@ -4,6 +4,7 @@ import { create } from "zustand";
 import {
   computeNextAlarmTriggerAt,
   DEFAULT_ALARM_REPEAT_INTERVAL_MINS,
+  DEFAULT_ALARM_SOUND_PRESET,
   MAX_ALARM_RETRIES,
   normalizeTimeOfDay,
 } from "@/lib/alarms";
@@ -34,6 +35,7 @@ import type {
 
 export type SyncStatus = "idle" | "syncing" | "synced" | "offline" | "error";
 export type QuickCaptureType = "note" | "todo" | "event" | "reminder";
+export type CommandPanelMode = "closed" | "rail" | "expanded";
 
 interface CreateNoteInput {
   title: string;
@@ -105,6 +107,7 @@ interface WorkspaceState {
   quickCaptureOpen: boolean;
   quickCaptureDefaultType: QuickCaptureType;
   helpOpen: boolean;
+  commandPanelMode: CommandPanelMode;
 
   setSidebarCollapsed: (v: boolean) => void;
   setMobileSidebarOpen: (v: boolean) => void;
@@ -112,6 +115,8 @@ interface WorkspaceState {
   openQuickCapture: (type?: QuickCaptureType) => void;
   setQuickCaptureOpen: (v: boolean) => void;
   setHelpOpen: (v: boolean) => void;
+  setCommandPanelMode: (mode: CommandPanelMode) => void;
+  toggleCommandPanel: () => void;
 
   hydrate: (userId: string, email: string | null, fallbackFullName?: string) => Promise<void>;
   syncNow: () => Promise<void>;
@@ -239,12 +244,17 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   quickCaptureOpen: false,
   quickCaptureDefaultType: "todo",
   helpOpen: false,
+  commandPanelMode: "closed",
 
   setSidebarCollapsed: (v) => {
     set({ sidebarCollapsed: v });
     if (typeof window !== "undefined") {
       try {
         window.localStorage.setItem("pebble_sidebar_collapsed", v ? "1" : "0");
+        const uid = get().userId;
+        if (uid) {
+          window.localStorage.setItem(`pebble_sidebar_collapsed:${uid}`, v ? "1" : "0");
+        }
       } catch {
         // ignore storage errors
       }
@@ -256,11 +266,18 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     set({ quickCaptureOpen: true, quickCaptureDefaultType: type }),
   setQuickCaptureOpen: (v) => set({ quickCaptureOpen: v }),
   setHelpOpen: (v) => set({ helpOpen: v }),
+  setCommandPanelMode: (mode) => set({ commandPanelMode: mode }),
+  toggleCommandPanel: () =>
+    set((state) => ({
+      commandPanelMode: state.commandPanelMode === "closed" ? "rail" : "closed",
+    })),
 
   hydrate: async (userId, email, fallbackFullName = "") => {
     if (typeof window === "undefined") return;
     const savedCollapsed = (() => {
       try {
+        const userPref = window.localStorage.getItem(`pebble_sidebar_collapsed:${userId}`);
+        if (userPref !== null) return userPref === "1";
         return window.localStorage.getItem("pebble_sidebar_collapsed") === "1";
       } catch {
         return false;
@@ -315,6 +332,29 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
 
     // Background delta sync with Supabase
     await get().syncNow();
+
+    // Auto-create default "Notebook" -> "Page 1" once for new users who have no notes yet
+    const seededKey = `default_notebook_seeded:${userId}`;
+    const [seededRecord, totalUserNotesCount] = await Promise.all([
+      db.meta.get(seededKey),
+      db.notes.where("user_id").equals(userId).count(),
+    ]);
+    const hasActiveNotebook = get().notes.some(
+      (n) => n.title.trim().toLowerCase() === "notebook"
+    );
+    if (hasActiveNotebook || totalUserNotesCount > 0) {
+      if (!seededRecord) {
+        await db.meta.put({ key: seededKey, value: "1" });
+      }
+    } else if (!seededRecord) {
+      get().createNote({
+        title: "Notebook",
+        pageTitle: "Page 1",
+        bodyText: "",
+        contentJson: {},
+      });
+      await db.meta.put({ key: seededKey, value: "1" });
+    }
 
     // If profile still hasn't been persisted remotely/locally with default UTC timezone, update quietly
     const postSyncDbProfile = await db.profiles.get(userId);
@@ -452,6 +492,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       quickCaptureOpen: false,
       mobileSidebarOpen: false,
       helpOpen: false,
+      commandPanelMode: "closed",
     });
   },
 
@@ -1239,7 +1280,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     rrule = null,
     oneTimeDate = null,
     nextTriggerAt = null,
-    soundPreset = "chime",
+    soundPreset = DEFAULT_ALARM_SOUND_PRESET,
     snoozeMinutes = 10,
     repeatIntervalMins = DEFAULT_ALARM_REPEAT_INTERVAL_MINS,
     isActive = true,

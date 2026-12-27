@@ -24,7 +24,12 @@ import { Button } from "@/components/ui/Button";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { noteHref } from "@/lib/routes";
 import { useWorkspaceStore } from "@/store/workspace";
-import { NOTE_COLOR_PRESETS } from "@/lib/notes";
+import {
+  DEFAULT_NOTEBOOK_DELETE_HINT_DETAIL,
+  DEFAULT_NOTEBOOK_DELETE_HINT_SUMMARY,
+  isDefaultNotebookTitle,
+  NOTE_COLOR_PRESETS,
+} from "@/lib/notes";
 import { loadNotesPrefs, saveNotesPrefs, type NotesPagePrefs } from "@/lib/todos";
 import {
   cn,
@@ -689,6 +694,16 @@ function NotesListView({ userId }: { userId: string | null }) {
           noteToDelete
             ? `Are you sure you want to delete "${noteToDelete.title}" and all of its pages? This action cannot be undone.`
             : ""
+        }
+        hintSummary={
+          isDefaultNotebookTitle(noteToDelete?.title)
+            ? DEFAULT_NOTEBOOK_DELETE_HINT_SUMMARY
+            : undefined
+        }
+        hintDetail={
+          isDefaultNotebookTitle(noteToDelete?.title)
+            ? DEFAULT_NOTEBOOK_DELETE_HINT_DETAIL
+            : undefined
         }
         confirmLabel="Delete note"
         onConfirm={handleConfirmDeleteNote}

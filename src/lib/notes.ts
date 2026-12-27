@@ -29,6 +29,19 @@ export const NOTE_COLOR_PRESETS: Array<{ hex: string; name: string }> = [
   { hex: "#E11D48", name: "Rose" },
 ];
 
+export const DEFAULT_NOTEBOOK_TITLE = "Notebook";
+export const DEFAULT_NOTEBOOK_PAGE_TITLE = "Page 1";
+
+export function isDefaultNotebookTitle(title: string | null | undefined): boolean {
+  return (title ?? "").trim().toLowerCase() === "notebook";
+}
+
+export const DEFAULT_NOTEBOOK_DELETE_HINT_SUMMARY =
+  "Default AI notebook · AI recreates it when saving notes.";
+
+export const DEFAULT_NOTEBOOK_DELETE_HINT_DETAIL =
+  'AI-assisted commands without a specific target automatically save notes to "Notebook" (Page 1). If you delete it, the AI will automatically recreate "Notebook" and "Page 1" the next time it saves an unspecified note.';
+
 /**
  * Converts a stored note_page into a valid Tiptap JSON document.
  * Falls back cleanly from plain `content_text` for notes created before Phase B.
@@ -196,4 +209,200 @@ export function syncTaskItemsInTiptapJson(
   const res = updateTaskItemNodes(contentJson, normalizedTarget, checked);
   if (!res.changed) return { changed: false, nextJson: contentJson as NonNullable<Json> };
   return { changed: true, nextJson: res.node as NonNullable<Json> };
+}
+
+function isEmptyParagraphNode(node: unknown): boolean {
+  if (!node || typeof node !== "object" || Array.isArray(node)) return false;
+  const obj = node as { type?: string; content?: unknown[] };
+  if (obj.type !== "paragraph") return false;
+  if (!Array.isArray(obj.content) || obj.content.length === 0) return true;
+  return extractPlainTextFromDoc(obj).trim().length === 0;
+}
+
+export function appendNodesToTiptapDoc(
+  contentJson: Json | null | undefined,
+  contentText: string,
+  newNodes: Record<string, unknown>[]
+): { nextJson: NonNullable<Json>; nextText: string } {
+  const existingDoc = resolveTiptapContent(contentJson, contentText);
+  const existingNodes = Array.isArray(existingDoc.content)
+    ? [...(existingDoc.content as Record<string, unknown>[])]
+    : [];
+
+  while (existingNodes.length > 0 && isEmptyParagraphNode(existingNodes[existingNodes.length - 1])) {
+    existingNodes.pop();
+  }
+
+  const combined = [...existingNodes, ...newNodes];
+  const nextJson = {
+    type: "doc",
+    content: combined.length > 0 ? combined : [{ type: "paragraph" }],
+  } as NonNullable<Json>;
+
+  return {
+    nextJson,
+    nextText: extractPlainTextFromDoc(nextJson),
+  };
+}
+
+function nodeContainsAnchorText(node: unknown, normalizedAnchor: string): boolean {
+  if (!normalizedAnchor || !node || typeof node !== "object") return false;
+  const normNodeText = normalizeLinkedTaskTitle(extractPlainTextFromDoc(node));
+  if (!normNodeText) return false;
+  return (
+    normNodeText === normalizedAnchor ||
+    normNodeText.includes(normalizedAnchor) ||
+    normalizedAnchor.includes(normNodeText)
+  );
+}
+
+function taskListHasTitle(taskListNode: Record<string, unknown>, normalizedTitle: string): boolean {
+  if (!Array.isArray(taskListNode.content)) return false;
+  return taskListNode.content.some(
+    (item) => normalizeLinkedTaskTitle(extractTaskItemOwnText(item)) === normalizedTitle
+  );
+}
+
+export function insertLinkedTaskItemInTiptapDoc(
+  contentJson: Json | null | undefined,
+  contentText: string,
+  taskTitle: string,
+  anchorLines: string[] = []
+): { nextJson: NonNullable<Json>; nextText: string } {
+  const cleanTitle = taskTitle.trim();
+  const normalizedTitle = normalizeLinkedTaskTitle(cleanTitle);
+  const existingDoc = resolveTiptapContent(contentJson, contentText);
+  const nodes = Array.isArray(existingDoc.content)
+    ? [...(existingDoc.content as Record<string, unknown>[])]
+    : [];
+
+  while (nodes.length > 0 && isEmptyParagraphNode(nodes[nodes.length - 1])) {
+    nodes.pop();
+  }
+
+  const taskItemNode: Record<string, unknown> = {
+    type: "taskItem",
+    attrs: { checked: false },
+    content: [
+      {
+        type: "paragraph",
+        content: [{ type: "text", text: cleanTitle }],
+      },
+    ],
+  };
+
+  const cleanAnchors = anchorLines.map((l) => normalizeLinkedTaskTitle(l)).filter(Boolean);
+  const lastAnchor = cleanAnchors[cleanAnchors.length - 1] ?? "";
+
+  let anchorIdx = -1;
+  if (lastAnchor) {
+    for (let i = nodes.length - 1; i >= 0; i -= 1) {
+      if (nodeContainsAnchorText(nodes[i], lastAnchor)) {
+        anchorIdx = i;
+        break;
+      }
+    }
+  }
+
+  const insertAt = anchorIdx >= 0 ? anchorIdx + 1 : nodes.length;
+  const adjacentNode = nodes[insertAt];
+
+  if (
+    adjacentNode &&
+    typeof adjacentNode === "object" &&
+    (adjacentNode as Record<string, unknown>).type === "taskList"
+  ) {
+    const taskListObj = adjacentNode as Record<string, unknown>;
+    if (!taskListHasTitle(taskListObj, normalizedTitle)) {
+      const prevItems = Array.isArray(taskListObj.content) ? taskListObj.content : [];
+      nodes[insertAt] = {
+        ...taskListObj,
+        content: [...prevItems, taskItemNode],
+      };
+    }
+  } else if (
+    anchorIdx < 0 &&
+    nodes.length > 0 &&
+    (nodes[nodes.length - 1] as Record<string, unknown>).type === "taskList"
+  ) {
+    const lastList = nodes[nodes.length - 1] as Record<string, unknown>;
+    if (!taskListHasTitle(lastList, normalizedTitle)) {
+      const prevItems = Array.isArray(lastList.content) ? lastList.content : [];
+      nodes[nodes.length - 1] = {
+        ...lastList,
+        content: [...prevItems, taskItemNode],
+      };
+    }
+  } else {
+    nodes.splice(insertAt, 0, {
+      type: "taskList",
+      content: [taskItemNode],
+    });
+  }
+
+  const nextJson = {
+    type: "doc",
+    content: nodes.length > 0 ? nodes : [{ type: "paragraph" }],
+  } as NonNullable<Json>;
+
+  return {
+    nextJson,
+    nextText: extractPlainTextFromDoc(nextJson),
+  };
+}
+
+export function removeTaskItemFromTiptapDoc(
+  contentJson: Json | null | undefined,
+  contentText: string,
+  taskTitle: string
+): { changed: boolean; nextJson: NonNullable<Json>; nextText: string } {
+  const normalizedTarget = normalizeLinkedTaskTitle(taskTitle);
+  const existingDoc = resolveTiptapContent(contentJson, contentText);
+  const nodes = Array.isArray(existingDoc.content)
+    ? (existingDoc.content as Record<string, unknown>[])
+    : [];
+
+  let changed = false;
+  const nextNodes: Record<string, unknown>[] = [];
+
+  for (const node of nodes) {
+    if (node && typeof node === "object" && node.type === "taskList" && Array.isArray(node.content)) {
+      const filteredItems = node.content.filter((item) => {
+        const label = normalizeLinkedTaskTitle(extractTaskItemOwnText(item));
+        if (label && label === normalizedTarget) {
+          changed = true;
+          return false;
+        }
+        return true;
+      });
+      if (filteredItems.length > 0) {
+        nextNodes.push(
+          filteredItems.length === node.content.length
+            ? node
+            : { ...node, content: filteredItems }
+        );
+      }
+      continue;
+    }
+    nextNodes.push(node);
+  }
+
+  if (!changed) {
+    return {
+      changed: false,
+      nextJson: existingDoc as NonNullable<Json>,
+      nextText: contentText,
+    };
+  }
+
+  const nextJson = {
+    type: "doc",
+    content: nextNodes.length > 0 ? nextNodes : [{ type: "paragraph" }],
+  } as NonNullable<Json>;
+
+  return {
+    changed: true,
+    nextJson,
+    nextText: extractPlainTextFromDoc(nextJson),
+  };
 }

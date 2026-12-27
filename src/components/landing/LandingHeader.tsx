@@ -22,6 +22,12 @@ export function LandingHeader() {
             Features
           </a>
           <a
+            href="#mobile-app"
+            className="text-[14px] font-medium text-ink-secondary hover:text-ink transition-colors"
+          >
+            Android App
+          </a>
+          <a
             href="#why-pebble"
             className="text-[14px] font-medium text-ink-secondary hover:text-ink transition-colors"
           >
@@ -74,6 +80,13 @@ export function LandingHeader() {
               className="flex h-11 items-center rounded-[10px] px-3 text-[15px] font-medium text-ink hover:bg-subtle"
             >
               Features
+            </a>
+            <a
+              href="#mobile-app"
+              onClick={() => setMenuOpen(false)}
+              className="flex h-11 items-center rounded-[10px] px-3 text-[15px] font-medium text-ink hover:bg-subtle"
+            >
+              Android App
             </a>
             <a
               href="#why-pebble"

@@ -23,7 +23,7 @@ export function QuickCaptureBar() {
 
   const [text, setText] = useState("");
   const [selectedMode, setSelectedMode] = useState<QuickCaptureType>("todo");
-  const [dueDay, setDueDay] = useState<"today" | "tomorrow">("today");
+  const [dueDay, setDueDay] = useState<"today" | "tomorrow" | "anytime">("today");
   const [time, setTime] = useState("09:00");
   const [repeat, setRepeat] = useState<"once" | "daily" | "weekdays">("daily");
   const [focused, setFocused] = useState(false);
@@ -45,17 +45,28 @@ export function QuickCaptureBar() {
         action: { label: "Open note", onClick: () => router.push(noteHref(note.id)) },
       });
     } else if (mode === "todo") {
-      const dateStr = getOffsetDateInput(dueDay === "today" ? 0 : 1);
-      createTodo({
-        title: clean,
-        dueAt: buildDateTimeIso(dateStr),
-        hasTime: false,
-        priority: 0,
-      });
-      setText("");
-      toast.success(`Added to To-Do (${dueDay === "today" ? "Today" : "Tomorrow"})`);
+      if (dueDay === "anytime") {
+        createTodo({
+          title: clean,
+          dueAt: null,
+          hasTime: false,
+          priority: 0,
+        });
+        setText("");
+        toast.success("Added to To-Do (Anytime)");
+      } else {
+        const dateStr = getOffsetDateInput(dueDay === "today" ? 0 : 1);
+        createTodo({
+          title: clean,
+          dueAt: buildDateTimeIso(dateStr),
+          hasTime: false,
+          priority: 0,
+        });
+        setText("");
+        toast.success(`Added to To-Do (${dueDay === "today" ? "Today" : "Tomorrow"})`);
+      }
     } else if (mode === "event") {
-      const dateStr = getOffsetDateInput(dueDay === "today" ? 0 : 1);
+      const dateStr = getOffsetDateInput(dueDay === "tomorrow" ? 1 : 0);
       createEvent({
         title: clean,
         startAt: buildDateTimeIso(dateStr, time),
@@ -179,6 +190,18 @@ export function QuickCaptureBar() {
                 >
                   Tomorrow
                 </button>
+                {selectedMode === "todo" && (
+                  <button
+                    type="button"
+                    onClick={() => setDueDay("anytime")}
+                    className={cn(
+                      "rounded-full px-2.5 py-0.5 font-medium transition-colors cursor-pointer",
+                      dueDay === "anytime" ? "bg-surface text-ink shadow-xs" : "text-ink-muted"
+                    )}
+                  >
+                    Anytime
+                  </button>
+                )}
               </div>
             )}
             {(selectedMode === "event" || selectedMode === "reminder") && (

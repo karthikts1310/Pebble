@@ -359,13 +359,10 @@ export function checkPasswordRequirements(password: string): PasswordCheckResult
 
 export function getInitials(name?: string | null, email?: string | null): string {
   const clean = (name || "").trim();
-  if (clean) {
-    const parts = clean.split(/\s+/);
-    if (parts.length >= 2) return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
-    return clean.slice(0, 2).toUpperCase();
-  }
-  if (email) return email.slice(0, 2).toUpperCase();
-  return "PB";
+  if (clean) return clean[0].toUpperCase();
+  const cleanEmail = (email || "").trim();
+  if (cleanEmail) return cleanEmail[0].toUpperCase();
+  return "P";
 }
 
 export const COMMON_TIMEZONES: string[] = [

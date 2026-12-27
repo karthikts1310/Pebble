@@ -52,13 +52,16 @@ export function saveAlarmsPrefs(userId: string | null, prefs: AlarmsPagePrefs) {
   }
 }
 
+export const DEFAULT_ALARM_SOUND_PRESET: SoundPreset = "pulse";
+export const MODERN_REMINDER_AUDIO_SRC = "/sounds/modern-reminder.mp3";
+
 export const ALARM_SOUND_PRESETS: Array<{
   id: SoundPreset;
   label: string;
   description: string;
 }> = [
+  { id: "pulse", label: "Modern Reminder", description: "Clean modern alarm tone" },
   { id: "chime", label: "Calm Chime", description: "Warm ascending harmonic triad" },
-  { id: "pulse", label: "Crisp Pulse", description: "Rhythmic digital wake tone" },
   { id: "bell", label: "Morning Bell", description: "Clear resonant bell shimmer" },
   { id: "vibrate", label: "Vibrate Only", description: "Silent audio with tactile vibration" },
 ];
@@ -272,7 +275,7 @@ export function formatNextTriggerCountdown(
 
 // --- Shared Web Audio & Vibration Synthesizer ---
 
-export function triggerAlarmVibration(preset: SoundPreset = "chime") {
+export function triggerAlarmVibration(preset: SoundPreset = DEFAULT_ALARM_SOUND_PRESET) {
   if (typeof navigator === "undefined" || !("vibrate" in navigator)) return;
   try {
     if (preset === "vibrate") {
@@ -287,7 +290,27 @@ export function triggerAlarmVibration(preset: SoundPreset = "chime") {
   }
 }
 
-export function playAlarmSoundPulse(preset: SoundPreset = "chime") {
+let activeAudioElement: HTMLAudioElement | null = null;
+let activePreviewTimer: ReturnType<typeof setTimeout> | null = null;
+
+export function stopAlarmSound() {
+  if (activePreviewTimer) {
+    clearTimeout(activePreviewTimer);
+    activePreviewTimer = null;
+  }
+  if (activeAudioElement) {
+    try {
+      activeAudioElement.pause();
+      activeAudioElement.currentTime = 0;
+      activeAudioElement.src = "";
+    } catch {
+      // ignore audio cleanup errors
+    }
+    activeAudioElement = null;
+  }
+}
+
+function playSynthesizedTone(preset: SoundPreset) {
   if (typeof window === "undefined" || preset === "vibrate") return;
   try {
     const AudioCtx =
@@ -321,7 +344,7 @@ export function playAlarmSoundPulse(preset: SoundPreset = "chime") {
     };
 
     if (preset === "pulse") {
-      // Rhythmic crisp wake tone
+      // Fallback synthesized wake tone if MP3 playback is unavailable
       playNote(880, 0, 0.14, "triangle", 0.16);
       playNote(880, 0.2, 0.14, "triangle", 0.16);
       playNote(1046.5, 0.4, 0.22, "triangle", 0.18);
@@ -331,7 +354,7 @@ export function playAlarmSoundPulse(preset: SoundPreset = "chime") {
       playNote(1567.98, 0.01, 0.52, "sine", 0.07);
       playNote(1318.51, 0.36, 0.65, "sine", 0.14);
     } else {
-      // Calm Chime (default): E5 -> A5 -> C6
+      // Calm Chime: E5 -> A5 -> C6
       playNote(659.25, 0, 0.24, "sine", 0.12);
       playNote(880, 0.17, 0.28, "sine", 0.13);
       playNote(1046.5, 0.35, 0.38, "sine", 0.14);
@@ -343,4 +366,48 @@ export function playAlarmSoundPulse(preset: SoundPreset = "chime") {
   } catch {
     // ignore Web Audio autoplay restrictions
   }
+}
+
+export function playAlarmSoundPulse(
+  preset: SoundPreset = DEFAULT_ALARM_SOUND_PRESET,
+  options?: { loop?: boolean; previewMs?: number }
+) {
+  if (typeof window === "undefined") return;
+  stopAlarmSound();
+  if (preset === "vibrate") return;
+
+  if (preset === "pulse" && typeof Audio !== "undefined") {
+    try {
+      const audio = new Audio(MODERN_REMINDER_AUDIO_SRC);
+      audio.loop = Boolean(options?.loop);
+      audio.preload = "auto";
+      activeAudioElement = audio;
+      audio.addEventListener("ended", () => {
+        if (activeAudioElement === audio && !audio.loop) {
+          stopAlarmSound();
+        }
+      });
+      if (!options?.loop && options?.previewMs && options.previewMs > 0) {
+        activePreviewTimer = setTimeout(() => {
+          if (activeAudioElement === audio) {
+            stopAlarmSound();
+          }
+        }, options.previewMs);
+      }
+      const playPromise = audio.play();
+      if (playPromise && typeof playPromise.catch === "function") {
+        void playPromise.catch(() => {
+          if (activeAudioElement === audio) {
+            stopAlarmSound();
+          }
+          playSynthesizedTone("pulse");
+        });
+      }
+      return;
+    } catch {
+      stopAlarmSound();
+    }
+  }
+
+  playSynthesizedTone(preset);
 }

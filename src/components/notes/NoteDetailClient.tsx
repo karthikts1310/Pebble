@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   ArrowDown,
   ArrowLeft,
@@ -29,7 +29,13 @@ import { NoteRichEditor } from "@/components/notes/NoteRichEditor";
 import { NoteStylePicker } from "@/components/notes/NoteStylePicker";
 import { PromoteTodoModal } from "@/components/notes/PromoteTodoModal";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
-import { countWords, estimateReadingTime } from "@/lib/notes";
+import {
+  countWords,
+  DEFAULT_NOTEBOOK_DELETE_HINT_DETAIL,
+  DEFAULT_NOTEBOOK_DELETE_HINT_SUMMARY,
+  estimateReadingTime,
+  isDefaultNotebookTitle,
+} from "@/lib/notes";
 import { noteHref } from "@/lib/routes";
 import { cn, formatRelativeTime } from "@/lib/utils";
 import { useWorkspaceStore } from "@/store/workspace";
@@ -39,6 +45,7 @@ export function NoteDetailClient({ noteId }: { noteId: string }) {
   const router = useRouter();
   const isDraft = noteId === "new";
 
+  const userId = useWorkspaceStore((s) => s.userId);
   const notes = useWorkspaceStore((s) => s.notes);
   const notePages = useWorkspaceStore((s) => s.notePages);
   const todos = useWorkspaceStore((s) => s.todos);
@@ -68,7 +75,42 @@ export function NoteDetailClient({ noteId }: { noteId: string }) {
   const getContentRef = useRef<(() => { json: NonNullable<Json>; text: string } | null) | null>(null);
 
   const [activePageId, setActivePageId] = useState<string | null>(null);
-  const [railCollapsed, setRailCollapsed] = useState(false);
+  const [railCollapsedOverride, setRailCollapsedOverride] = useState<boolean | null>(null);
+  const storedRailCollapsed = useSyncExternalStore(
+    (onStoreChange) => {
+      const onStorage = () => onStoreChange();
+      window.addEventListener("storage", onStorage);
+      return () => window.removeEventListener("storage", onStorage);
+    },
+    () => {
+      try {
+        const userVal = userId
+          ? window.localStorage.getItem(`pebble_notes_rail_collapsed:${userId}`)
+          : null;
+        const saved = userVal ?? window.localStorage.getItem("pebble_notes_rail_collapsed");
+        return saved === "1";
+      } catch {
+        return false;
+      }
+    },
+    () => false
+  );
+  const railCollapsed = railCollapsedOverride ?? storedRailCollapsed;
+  const toggleRailCollapsed = useCallback(
+    (next: boolean) => {
+      setRailCollapsedOverride(next);
+      if (typeof window === "undefined") return;
+      try {
+        window.localStorage.setItem("pebble_notes_rail_collapsed", next ? "1" : "0");
+        if (userId) {
+          window.localStorage.setItem(`pebble_notes_rail_collapsed:${userId}`, next ? "1" : "0");
+        }
+      } catch {
+        // ignore storage errors
+      }
+    },
+    [userId]
+  );
   const [pageMenuId, setPageMenuId] = useState<string | null>(null);
   const [noteMenuOpen, setNoteMenuOpen] = useState(false);
   const [linkedOpen, setLinkedOpen] = useState(true);
@@ -76,6 +118,7 @@ export function NoteDetailClient({ noteId }: { noteId: string }) {
   const [editorDirty, setEditorDirty] = useState(false);
   const [savingManual, setSavingManual] = useState(false);
   const [confirmDeleteNote, setConfirmDeleteNote] = useState(false);
+  const [pageToDelete, setPageToDelete] = useState<{ id: string; title: string } | null>(null);
 
   const note = isDraft ? null : notes.find((n) => n.id === noteId);
   const pages = useMemo(
@@ -235,12 +278,22 @@ export function NoteDetailClient({ noteId }: { noteId: string }) {
       setPageMenuId(null);
       return;
     }
-    deleteNotePage(pageId);
-    if (activePage?.id === pageId) {
-      const next = pages.find((p) => p.id !== pageId);
+    const target = pages.find((p) => p.id === pageId);
+    setPageMenuId(null);
+    setPageToDelete({
+      id: pageId,
+      title: target?.title.trim() || "Untitled",
+    });
+  };
+
+  const handleConfirmDeletePage = () => {
+    if (!pageToDelete) return;
+    deleteNotePage(pageToDelete.id);
+    if (activePage?.id === pageToDelete.id) {
+      const next = pages.find((p) => p.id !== pageToDelete.id);
       setActivePageId(next?.id ?? null);
     }
-    setPageMenuId(null);
+    setPageToDelete(null);
     toast.success("Page deleted");
   };
 
@@ -391,7 +444,7 @@ export function NoteDetailClient({ noteId }: { noteId: string }) {
           <aside className="hidden lg:flex w-11 shrink-0 flex-col items-center border-r border-hairline bg-canvas/70 py-3 gap-2">
             <button
               type="button"
-              onClick={() => setRailCollapsed(false)}
+              onClick={() => toggleRailCollapsed(false)}
               aria-label="Expand pages rail"
               title={`Show pages rail (${isDraft ? 1 : pages.length})`}
               className="inline-flex h-8 w-8 items-center justify-center rounded-[8px] text-ink-muted hover:bg-subtle hover:text-ink cursor-pointer"
@@ -414,26 +467,15 @@ export function NoteDetailClient({ noteId }: { noteId: string }) {
               <span className="font-heading text-[11.5px] font-bold uppercase tracking-wider text-ink-muted">
                 Pages ({isDraft ? 1 : pages.length})
               </span>
-              <div className="flex items-center gap-0.5">
-                <button
-                  type="button"
-                  onClick={handleAddPage}
-                  aria-label="Add page"
-                  title="Add new page"
-                  className="inline-flex h-6 w-6 items-center justify-center rounded-[7px] text-ink-secondary hover:bg-selected hover:text-brand cursor-pointer"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setRailCollapsed(true)}
-                  aria-label="Collapse pages rail"
-                  title="Collapse pages rail"
-                  className="inline-flex h-6 w-6 items-center justify-center rounded-[7px] text-ink-muted hover:bg-subtle hover:text-ink cursor-pointer"
-                >
-                  <PanelLeftClose className="h-3.5 w-3.5" />
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={() => toggleRailCollapsed(true)}
+                aria-label="Collapse pages rail"
+                title="Collapse pages rail"
+                className="inline-flex h-6 w-6 items-center justify-center rounded-[7px] text-ink-muted hover:bg-subtle hover:text-ink cursor-pointer"
+              >
+                <PanelLeftClose className="h-3.5 w-3.5" />
+              </button>
             </div>
 
             <div className="flex-1 overflow-y-auto p-2 space-y-0.5">
@@ -517,17 +559,17 @@ export function NoteDetailClient({ noteId }: { noteId: string }) {
                   );
                 })
               )}
-            </div>
 
-            <div className="p-2.5 border-t border-hairline">
-              <button
-                type="button"
-                onClick={handleAddPage}
-                className="flex w-full items-center justify-center gap-1.5 rounded-[10px] border border-dashed border-border-strong bg-surface py-2 font-heading text-[12.5px] font-semibold text-ink-secondary hover:border-brand hover:text-brand transition-colors cursor-pointer"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                New Page
-              </button>
+              <div className="pt-2">
+                <button
+                  type="button"
+                  onClick={handleAddPage}
+                  className="flex w-full items-center justify-center gap-1.5 rounded-[10px] border border-dashed border-border-strong bg-surface py-2 font-heading text-[12.5px] font-semibold text-ink-secondary hover:border-brand hover:text-brand transition-colors cursor-pointer"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  New Page
+                </button>
+              </div>
             </div>
           </aside>
         )}
@@ -677,7 +719,13 @@ export function NoteDetailClient({ noteId }: { noteId: string }) {
                       <li key={t.id} className="flex items-center gap-2.5 text-[13.5px]">
                         <button
                           type="button"
-                          onClick={() => toggleTodo(t.id)}
+                          onClick={() => {
+                            const wasCompleted = t.is_completed;
+                            toggleTodo(t.id);
+                            if (!wasCompleted) {
+                              toast.success("Task marked complete");
+                            }
+                          }}
                           aria-label={`Toggle ${t.title}`}
                           className={cn(
                             "inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-[5px] border transition-colors cursor-pointer",
@@ -710,7 +758,13 @@ export function NoteDetailClient({ noteId }: { noteId: string }) {
               initialJson={isDraft ? {} : activePage?.content_json}
               initialText={isDraft ? "" : activePage?.content_text ?? ""}
               linkedTodos={isDraft ? [] : linkedTodos}
-              onToggleLinkedTodo={(todoId) => toggleTodo(todoId)}
+              onToggleLinkedTodo={(todoId) => {
+                const target = linkedTodos.find((t) => t.id === todoId);
+                toggleTodo(todoId);
+                if (target && !target.is_completed) {
+                  toast.success("Task marked complete");
+                }
+              }}
               getContentRef={getContentRef}
               onDirtyChange={setEditorDirty}
               onSave={(json: NonNullable<Json>, text: string) => {
@@ -747,6 +801,16 @@ export function NoteDetailClient({ noteId }: { noteId: string }) {
         open={confirmDeleteNote}
         title="Delete this note?"
         description={`Are you sure you want to delete "${currentTitle.trim() || "Untitled"}" and all of its pages? This action cannot be undone.`}
+        hintSummary={
+          isDefaultNotebookTitle(currentTitle)
+            ? DEFAULT_NOTEBOOK_DELETE_HINT_SUMMARY
+            : undefined
+        }
+        hintDetail={
+          isDefaultNotebookTitle(currentTitle)
+            ? DEFAULT_NOTEBOOK_DELETE_HINT_DETAIL
+            : undefined
+        }
         confirmLabel="Delete note"
         onConfirm={() => {
           if (!note) return;
@@ -756,6 +820,19 @@ export function NoteDetailClient({ noteId }: { noteId: string }) {
           router.replace("/notes");
         }}
         onCancel={() => setConfirmDeleteNote(false)}
+      />
+
+      <ConfirmDialog
+        open={Boolean(pageToDelete)}
+        title="Delete this page?"
+        description={
+          pageToDelete
+            ? `Are you sure you want to delete "${pageToDelete.title}"? This action cannot be undone.`
+            : ""
+        }
+        confirmLabel="Delete page"
+        onConfirm={handleConfirmDeletePage}
+        onCancel={() => setPageToDelete(null)}
       />
     </div>
   );

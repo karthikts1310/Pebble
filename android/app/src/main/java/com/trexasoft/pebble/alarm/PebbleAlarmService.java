@@ -79,7 +79,7 @@ public class PebbleAlarmService extends Service {
         String title = alarm.optString("title", "Alarm");
         String clockLabel = alarm.optString("clockLabel", "");
         String recurrenceLabel = alarm.optString("recurrenceLabel", "Alarm");
-        String soundPreset = alarm.optString("soundPreset", "chime");
+        String soundPreset = alarm.optString("soundPreset", "pulse");
         int snoozeMinutes = Math.max(1, alarm.optInt("snoozeMinutes", 10));
         int repeatIntervalMins = Math.max(0, alarm.optInt("repeatIntervalMins", 5));
         int retryCount = Math.max(0, alarm.optInt("retryCount", 0));
@@ -282,8 +282,8 @@ public class PebbleAlarmService extends Service {
     }
 
     private void startSoundLoop(String soundPreset) {
-        int rawRes = R.raw.pebble_chime;
-        if ("pulse".equals(soundPreset)) rawRes = R.raw.pebble_pulse;
+        int rawRes = R.raw.pebble_pulse;
+        if ("chime".equals(soundPreset)) rawRes = R.raw.pebble_chime;
         else if ("bell".equals(soundPreset)) rawRes = R.raw.pebble_bell;
 
         MediaPlayer mp = null;

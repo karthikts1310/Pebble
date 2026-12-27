@@ -20,10 +20,12 @@ import {
   ALARM_SOUND_PRESETS,
   computeNextAlarmTriggerAt,
   DEFAULT_ALARM_REPEAT_INTERVAL_MINS,
+  DEFAULT_ALARM_SOUND_PRESET,
   extractTimeInput,
   playAlarmSoundPulse,
   REPEAT_INTERVAL_OPTIONS,
   SNOOZE_PRESET_OPTIONS,
+  stopAlarmSound,
   triggerAlarmVibration,
 } from "@/lib/alarms";
 import {
@@ -97,7 +99,7 @@ function AlarmEditorDialog({
   const [rrule, setRrule] = useState<string | null>(alarm ? alarm.rrule : "FREQ=DAILY");
   const [oneTimeDate, setOneTimeDate] = useState<string>(initialOneTimeDate);
   const [soundPreset, setSoundPreset] = useState<SoundPreset>(
-    alarm ? ((alarm.sound_preset as SoundPreset) || "chime") : "chime"
+    alarm ? ((alarm.sound_preset as SoundPreset) || DEFAULT_ALARM_SOUND_PRESET) : DEFAULT_ALARM_SOUND_PRESET
   );
   const [snoozeMinutes, setSnoozeMinutes] = useState(
     alarm ? alarm.snooze_minutes : 10
@@ -129,6 +131,12 @@ function AlarmEditorDialog({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose, confirmDeleteOpen]);
+
+  useEffect(() => {
+    return () => {
+      stopAlarmSound();
+    };
+  }, []);
 
   const nextPreviewIso = useMemo(() => {
     if (!isActive) return null;
@@ -162,8 +170,10 @@ function AlarmEditorDialog({
   };
 
   const handlePreviewSound = (preset: SoundPreset) => {
-    if (preset !== "vibrate") {
-      playAlarmSoundPulse(preset);
+    if (preset === "vibrate") {
+      stopAlarmSound();
+    } else {
+      playAlarmSoundPulse(preset, { previewMs: 8000 });
     }
     triggerAlarmVibration(preset);
   };

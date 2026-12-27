@@ -617,7 +617,7 @@ function CalendarView({
                     isBottomRight && "rounded-br-[17px]",
                     !cell.inMonth && !isSelected && "bg-canvas/55 text-ink-muted",
                     cell.inMonth && !isSelected && "hover:bg-canvas/70",
-                    isSelected && "bg-selected/45 ring-2 ring-inset ring-brand z-10"
+                    isSelected && "bg-selected/45 sm:ring-2 sm:ring-inset sm:ring-brand z-10"
                   )}
                 >
                   <div className="flex items-center justify-between gap-1">

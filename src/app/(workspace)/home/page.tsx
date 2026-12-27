@@ -16,6 +16,7 @@ import {
   Pin,
   Plus,
   Sparkles,
+  Moon,
   Sun,
   X,
 } from "lucide-react";
@@ -68,6 +69,9 @@ export default function HomeDashboardPage() {
   const today = useMemo(() => new Date(), []);
   const greeting = getGreeting(today, timeZone);
   const dateLabel = formatLongDateWithWeekday(today, timeZone);
+  const wallNow = getWallPartsInZone(today, timeZone);
+  const nowMinutes = wallNow.hour * 60 + wallNow.minute;
+  const isDaytime = nowMinutes >= 300 && nowMinutes < 1110;
 
   const pendingTodayTodos = useMemo(() => {
     return todos
@@ -249,7 +253,11 @@ export default function HomeDashboardPage() {
           </p>
         </div>
         <div className="inline-flex items-center gap-2 self-start sm:self-auto rounded-full border border-hairline bg-surface px-3.5 py-1.5 text-[13px] font-medium text-ink-secondary">
-          <Sun className="h-3.5 w-3.5 text-[#F59E0B]" />
+          {isDaytime ? (
+            <Sun className="h-3.5 w-3.5 text-[#F59E0B]" />
+          ) : (
+            <Moon className="h-3.5 w-3.5 text-[#580CF1]" />
+          )}
           <span className="tabular-nums">{dateLabel}</span>
         </div>
       </section>

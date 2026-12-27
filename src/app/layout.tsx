@@ -26,12 +26,9 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: {
-    default: "Pebble — Your thoughts. Your plans. One peaceful space.",
-    template: "%s · Pebble",
-  },
+  title: "Pebble",
   description:
-    "Capture ideas instantly, organize your notes, manage everyday tasks and stay on top of your schedule — all in one simple workspace by TrexaSoft.",
+    "Capture ideas instantly, organize your notes, manage everyday tasks and stay on top of your schedule — all in one simple workspace.",
   applicationName: "Pebble",
   manifest: "/manifest.webmanifest",
   icons: {
@@ -75,6 +72,7 @@ export default function RootLayout({
         {children}
         <Toaster
           position="bottom-right"
+          closeButton
           richColors={false}
           toastOptions={{
             style: {

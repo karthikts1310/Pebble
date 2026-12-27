@@ -186,14 +186,19 @@ export function TodoItemRow({
   }, [rescheduleOpen, mobileMenuOpen]);
 
   const handleToggle = () => {
-    if (!todo.is_completed) {
+    const markingComplete = !todo.is_completed;
+    if (markingComplete) {
       triggerTodoCompletionFeedback(soundEnabled, vibrationEnabled);
     }
     const nextOccurrence = toggleTodo(todo.id);
-    if (nextOccurrence && nextOccurrence.due_at) {
-      toast.success(
-        `Completed · Next due ${formatCompactDueDate(nextOccurrence.due_at, datePref, tz)}`
-      );
+    if (markingComplete) {
+      if (nextOccurrence && nextOccurrence.due_at) {
+        toast.success(
+          `Task marked complete · Next due ${formatCompactDueDate(nextOccurrence.due_at, datePref, tz)}`
+        );
+      } else {
+        toast.success("Task marked complete");
+      }
     }
   };
 

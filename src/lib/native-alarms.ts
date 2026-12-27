@@ -3,6 +3,7 @@
 import { Capacitor, registerPlugin } from "@capacitor/core";
 import { RRule } from "rrule";
 import {
+  DEFAULT_ALARM_SOUND_PRESET,
   normalizeTimeOfDay,
   zonedWallTimeToUtcDate,
 } from "@/lib/alarms";
@@ -152,7 +153,7 @@ export async function syncNativeAlarms(
         title: alarm.title,
         clockLabel: formatTimeOfDay(alarm.time_of_day, opts.timeFormat),
         recurrenceLabel: describeRrule(alarm.rrule),
-        soundPreset: ((alarm.sound_preset as SoundPreset) || "chime"),
+        soundPreset: ((alarm.sound_preset as SoundPreset) || DEFAULT_ALARM_SOUND_PRESET),
         snoozeMinutes: alarm.snooze_minutes || 10,
         repeatIntervalMins: alarm.repeat_interval_mins ?? 5,
         retryCount: alarm.retry_count ?? 0,

@@ -17,6 +17,7 @@ import { Button } from "@/components/ui/Button";
 import {
   ALARM_SOUND_PRESETS,
   DEFAULT_ALARM_REPEAT_INTERVAL_MINS,
+  DEFAULT_ALARM_SOUND_PRESET,
   SNOOZE_PRESET_OPTIONS,
 } from "@/lib/alarms";
 import { getDateInputOffset, TODO_PRIORITY_META } from "@/lib/todos";
@@ -71,7 +72,7 @@ function QuickCaptureDialog({ defaultType }: { defaultType: QuickCaptureType }) 
   const [groupId, setGroupId] = useState<string | null>(null);
   const [reminderType, setReminderType] = useState<ReminderType>("none");
   const [offsetMins, setOffsetMins] = useState(0);
-  const [soundPreset, setSoundPreset] = useState<SoundPreset>("chime");
+  const [soundPreset, setSoundPreset] = useState<SoundPreset>(DEFAULT_ALARM_SOUND_PRESET);
   const [snoozeMinutes, setSnoozeMinutes] = useState(10);
 
   const titleRef = useRef<HTMLInputElement | null>(null);

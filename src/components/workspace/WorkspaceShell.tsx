@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   AlarmClock,
   CalendarDays,
@@ -24,6 +24,9 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { PebbleLogo } from "@/components/brand/PebbleLogo";
+import { AnimatedCommandIcon } from "@/components/command/AnimatedCommandIcon";
+import { CommandWorkspace } from "@/components/command/CommandWorkspace";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { SyncStatusBadge } from "@/components/workspace/SyncStatusBadge";
 import { GlobalSearchModal } from "@/components/workspace/GlobalSearchModal";
 import { QuickCaptureModal } from "@/components/workspace/QuickCaptureModal";
@@ -32,7 +35,7 @@ import { ReminderEngine } from "@/components/workspace/ReminderEngine";
 import { clearUserLocalData } from "@/lib/db/dexie";
 import { signOutSafely } from "@/lib/auth-persistence";
 import { cancelAllNativeAlarms } from "@/lib/native-alarms";
-import { noteHref } from "@/lib/routes";
+import { apiUrl, noteHref } from "@/lib/routes";
 import { createClient } from "@/lib/supabase/client";
 import { useWorkspaceStore } from "@/store/workspace";
 import { cn, getInitials } from "@/lib/utils";
@@ -73,14 +76,82 @@ export function WorkspaceShell({
   const setSearchOpen = useWorkspaceStore((s) => s.setSearchOpen);
   const openQuickCapture = useWorkspaceStore((s) => s.openQuickCapture);
   const setHelpOpen = useWorkspaceStore((s) => s.setHelpOpen);
+  const commandPanelMode = useWorkspaceStore((s) => s.commandPanelMode);
+  const setCommandPanelMode = useWorkspaceStore((s) => s.setCommandPanelMode);
+  const toggleCommandPanel = useWorkspaceStore((s) => s.toggleCommandPanel);
 
   const [notesExpanded, setNotesExpanded] = useState(true);
   const [quickMenuOpen, setQuickMenuOpen] = useState(false);
   // Mobile FAB state (uncomment alongside the Mobile Quick Capture FAB JSX below to re-enable)
   // const [mobileFabMenuOpen, setMobileFabMenuOpen] = useState(false);
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+  const [signOutConfirmOpen, setSignOutConfirmOpen] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
+  const [fabCornerOverride, setFabCornerOverride] = useState<"left" | "right" | null>(null);
+  const storedFabCorner = useSyncExternalStore<"left" | "right">(
+    (onStoreChange) => {
+      window.addEventListener("storage", onStoreChange);
+      return () => window.removeEventListener("storage", onStoreChange);
+    },
+    () => {
+      try {
+        const savedCorner =
+          window.localStorage.getItem(`pebble_command_fab_corner:${userId}`) ??
+          window.localStorage.getItem("pebble_command_fab_corner");
+        return savedCorner === "left" ? "left" : "right";
+      } catch {
+        return "right";
+      }
+    },
+    () => "right"
+  );
+  const fabCorner = fabCornerOverride ?? storedFabCorner;
+  const [fabDragPos, setFabDragPos] = useState<{ x: number; y: number } | null>(null);
+  const [fabPreviewCorner, setFabPreviewCorner] = useState<"left" | "right" | null>(null);
+
+  const [railWidthOverride, setRailWidthOverride] = useState<number | null>(null);
+  const storedRailWidth = useSyncExternalStore<number>(
+    (onStoreChange) => {
+      window.addEventListener("storage", onStoreChange);
+      return () => window.removeEventListener("storage", onStoreChange);
+    },
+    () => {
+      try {
+        const savedWidth =
+          window.localStorage.getItem(`pebble_command_rail_width:${userId}`) ??
+          window.localStorage.getItem("pebble_command_rail_width");
+        const parsedWidth = savedWidth ? Number.parseInt(savedWidth, 10) : Number.NaN;
+        if (!Number.isNaN(parsedWidth) && parsedWidth >= 340 && parsedWidth <= 760) {
+          return parsedWidth;
+        }
+      } catch {
+        // ignore storage errors
+      }
+      return 420;
+    },
+    () => 420
+  );
+  const railWidth = railWidthOverride ?? storedRailWidth;
+  const [resizingRail, setResizingRail] = useState(false);
+
   const quickMenuRef = useRef<HTMLDivElement | null>(null);
   const profileMenuRef = useRef<HTMLDivElement | null>(null);
+  const suppressFabClickRef = useRef(false);
+
+  useEffect(() => {
+    try {
+      const savedSidebar =
+        window.localStorage.getItem(`pebble_sidebar_collapsed:${userId}`) ??
+        window.localStorage.getItem("pebble_sidebar_collapsed");
+      if (savedSidebar === "1" && !sidebarCollapsed) {
+        setSidebarCollapsed(true);
+      }
+    } catch {
+      // ignore storage errors
+    }
+    // Sync initial sidebar preference on mount before async hydrate completes
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [userId]);
 
   useEffect(() => {
     void hydrate(userId, userEmail, fallbackFullName);
@@ -123,6 +194,9 @@ export function WorkspaceShell({
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setSearchOpen(true);
+      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "j") {
+        e.preventDefault();
+        toggleCommandPanel();
       }
     };
     window.addEventListener("online", onOnline);
@@ -140,7 +214,7 @@ export function WorkspaceShell({
         navigator.serviceWorker.removeEventListener("message", onSwMessage);
       }
     };
-  }, [syncNow, setSearchOpen]);
+  }, [syncNow, setSearchOpen, toggleCommandPanel]);
 
   // Close popovers on outside click
   useEffect(() => {
@@ -180,18 +254,143 @@ export function WorkspaceShell({
     if (cleanPath === "/todos") return "To-Do";
     if (cleanPath === "/calendar") return "Calendar";
     if (cleanPath === "/alarms") return "Alarms";
+    if (cleanPath === "/command") return "Quick Chat";
     if (cleanPath === "/settings") return "Settings";
     return "Pebble";
   }, [cleanPath, notes]);
 
   const handleSignOut = async () => {
-    await cancelAllNativeAlarms();
-    await signOutSafely();
-    await clearUserLocalData(userId);
-    resetWorkspace();
-    router.replace("/");
-    router.refresh();
+    setSigningOut(true);
+    try {
+      await cancelAllNativeAlarms();
+      await signOutSafely();
+      await clearUserLocalData(userId);
+      resetWorkspace();
+      setSignOutConfirmOpen(false);
+      router.replace("/");
+      router.refresh();
+    } finally {
+      setSigningOut(false);
+    }
   };
+
+  const getMainAreaLeftOffset = useCallback(() => {
+    if (typeof window === "undefined") return 0;
+    if (window.innerWidth < 1024) return 0;
+    return sidebarCollapsed ? 72 : 260;
+  }, [sidebarCollapsed]);
+
+  const handleFabPointerDown = useCallback(
+    (e: React.PointerEvent<HTMLButtonElement>) => {
+      if (typeof window === "undefined" || window.innerWidth < 768 || e.button !== 0) {
+        return;
+      }
+      const btn = e.currentTarget;
+      const rect = btn.getBoundingClientRect();
+      const startX = e.clientX;
+      const startY = e.clientY;
+      const offsetX = startX - rect.left;
+      const offsetY = startY - rect.top;
+      let moved = false;
+
+      const onPointerMove = (moveEv: PointerEvent) => {
+        const dx = moveEv.clientX - startX;
+        const dy = moveEv.clientY - startY;
+        if (!moved && Math.hypot(dx, dy) < 6) return;
+        moved = true;
+        suppressFabClickRef.current = true;
+
+        const mainLeft = getMainAreaLeftOffset();
+        const minX = mainLeft + 16;
+        const maxX = Math.max(minX, window.innerWidth - 72);
+        const minY = 16;
+        const maxY = Math.max(minY, window.innerHeight - 72);
+        const nextX = Math.min(maxX, Math.max(minX, moveEv.clientX - offsetX));
+        const nextY = Math.min(maxY, Math.max(minY, moveEv.clientY - offsetY));
+        setFabDragPos({ x: nextX, y: nextY });
+
+        const mainMid = mainLeft + (window.innerWidth - mainLeft) / 2;
+        const centerX = nextX + rect.width / 2;
+        setFabPreviewCorner(centerX < mainMid ? "left" : "right");
+      };
+
+      const onPointerUp = (upEv: PointerEvent) => {
+        window.removeEventListener("pointermove", onPointerMove);
+        window.removeEventListener("pointerup", onPointerUp);
+        window.removeEventListener("pointercancel", onPointerUp);
+
+        if (moved) {
+          const mainLeft = getMainAreaLeftOffset();
+          const minX = mainLeft + 16;
+          const maxX = Math.max(minX, window.innerWidth - 72);
+          const nextX = Math.min(maxX, Math.max(minX, upEv.clientX - offsetX));
+          const mainMid = mainLeft + (window.innerWidth - mainLeft) / 2;
+          const chosen: "left" | "right" = nextX + rect.width / 2 < mainMid ? "left" : "right";
+          setFabCornerOverride(chosen);
+          try {
+            window.localStorage.setItem("pebble_command_fab_corner", chosen);
+            if (userId) {
+              window.localStorage.setItem(`pebble_command_fab_corner:${userId}`, chosen);
+            }
+          } catch {
+            // ignore storage errors
+          }
+          setTimeout(() => {
+            suppressFabClickRef.current = false;
+          }, 60);
+        }
+        setFabDragPos(null);
+        setFabPreviewCorner(null);
+      };
+
+      window.addEventListener("pointermove", onPointerMove);
+      window.addEventListener("pointerup", onPointerUp);
+      window.addEventListener("pointercancel", onPointerUp);
+    },
+    [getMainAreaLeftOffset, userId]
+  );
+
+  const handleStartRailResize = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if (typeof window === "undefined" || e.button !== 0) return;
+      e.preventDefault();
+      setResizingRail(true);
+      const prevSelect = document.body.style.userSelect;
+      const prevCursor = document.body.style.cursor;
+      document.body.style.userSelect = "none";
+      document.body.style.cursor = "ew-resize";
+
+      let latestWidth = railWidth;
+
+      const onPointerMove = (moveEv: PointerEvent) => {
+        const maxWidth = Math.max(360, Math.min(760, window.innerWidth - 120));
+        latestWidth = Math.round(Math.min(maxWidth, Math.max(340, window.innerWidth - moveEv.clientX)));
+        setRailWidthOverride(latestWidth);
+      };
+
+      const onPointerUp = () => {
+        window.removeEventListener("pointermove", onPointerMove);
+        window.removeEventListener("pointerup", onPointerUp);
+        window.removeEventListener("pointercancel", onPointerUp);
+        document.body.style.userSelect = prevSelect;
+        document.body.style.cursor = prevCursor;
+        setResizingRail(false);
+        try {
+          window.localStorage.setItem("pebble_command_rail_width", String(latestWidth));
+          if (userId) {
+            window.localStorage.setItem(`pebble_command_rail_width:${userId}`, String(latestWidth));
+          }
+        } catch {
+          // ignore storage errors
+        }
+      };
+
+      window.addEventListener("pointermove", onPointerMove);
+      window.addEventListener("pointerup", onPointerUp);
+      window.addEventListener("pointercancel", onPointerUp);
+    },
+    [railWidth, userId]
+  );
 
   const handleQuickCreateNote = () => {
     setMobileSidebarOpen(false);
@@ -381,21 +580,6 @@ export function WorkspaceShell({
           <Settings className="h-4 w-4 shrink-0" />
           {!collapsed && <span>Settings</span>}
         </Link>
-        <button
-          type="button"
-          onClick={() => {
-            onNavigate?.();
-            setHelpOpen(true);
-          }}
-          title={collapsed ? "Help / About" : undefined}
-          className={cn(
-            "flex w-full items-center gap-2.5 rounded-[10px] px-3 py-2 text-[13.5px] font-medium text-ink-secondary hover:bg-subtle hover:text-ink transition-colors cursor-pointer",
-            collapsed && "justify-center px-0"
-          )}
-        >
-          <HelpCircle className="h-4 w-4 shrink-0" />
-          {!collapsed && <span>Help &amp; About</span>}
-        </button>
 
         {/* User profile row */}
         <Link
@@ -540,6 +724,29 @@ export function WorkspaceShell({
               )}
             </div>
 
+            {/* Desktop Right-Rail Quick Toggle */}
+            {cleanPath !== "/command" && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (navigator.onLine) {
+                    void fetch(apiUrl("/api/ai/command?warm=1")).catch(() => undefined);
+                  }
+                  toggleCommandPanel();
+                }}
+                aria-label={commandPanelMode === "closed" ? "Open command panel" : "Close command panel"}
+                title="Toggle command rail (Ctrl/Cmd + J)"
+                className={cn(
+                  "hidden md:inline-flex h-9 w-9 items-center justify-center rounded-[10px] border transition-colors cursor-pointer",
+                  commandPanelMode === "closed"
+                    ? "border-hairline bg-surface hover:bg-subtle"
+                    : "border-brand-tint-mid bg-selected"
+                )}
+              >
+                <AnimatedCommandIcon state="idle" size={19} variant="surface" />
+              </button>
+            )}
+
             {/* Sync Status */}
             <SyncStatusBadge compact />
 
@@ -583,7 +790,10 @@ export function WorkspaceShell({
                   <div className="my-1 border-t border-hairline" />
                   <button
                     type="button"
-                    onClick={() => void handleSignOut()}
+                    onClick={() => {
+                      setProfileMenuOpen(false);
+                      setSignOutConfirmOpen(true);
+                    }}
                     className="flex w-full items-center gap-2.5 rounded-[9px] px-3 py-2 text-[13.5px] font-medium text-[#E11D48] hover:bg-[#FFF1F2] cursor-pointer"
                   >
                     <LogOut className="h-4 w-4" />
@@ -602,60 +812,142 @@ export function WorkspaceShell({
         </main>
       </div>
 
-      {/* Mobile Quick Capture FAB + Chooser Menu (temporarily disabled; uncomment to re-enable)
-      {mobileFabMenuOpen && (
+      {/* Desktop Right-Side Overlay Command Rail (renders as layer, never squeezes pages) */}
+      {commandPanelMode === "rail" && cleanPath !== "/command" && (
+        <aside
+          aria-label="Command rail"
+          style={{ width: `${railWidth}px` }}
+          className="hidden md:flex fixed right-0 top-0 bottom-0 z-[45] max-w-[92vw] flex-col border-l border-hairline bg-surface shadow-[-18px_0_44px_-14px_rgba(20,18,31,0.16)] pt-[var(--pebble-safe-top)]"
+        >
+          {/* Left-edge drag resize handle */}
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize AI command panel"
+            title="Drag left or right to resize"
+            onPointerDown={handleStartRailResize}
+            className="group absolute left-0 top-0 bottom-0 z-20 flex w-2.5 -translate-x-1/2 cursor-ew-resize items-center justify-center"
+          >
+            <span
+              className={cn(
+                "h-14 w-1 rounded-full transition-colors duration-150",
+                resizingRail
+                  ? "bg-brand"
+                  : "bg-transparent group-hover:bg-brand/60"
+              )}
+            />
+          </div>
+          <CommandWorkspace
+            layout="rail"
+            onClose={() => setCommandPanelMode("closed")}
+            onExpand={() => setCommandPanelMode("expanded")}
+          />
+        </aside>
+      )}
+
+      {/* Desktop Expanded Overlay Layer */}
+      {commandPanelMode === "expanded" && cleanPath !== "/command" && (
         <div
-          className="md:hidden fixed inset-0 z-40 bg-[#14121F]/25 backdrop-blur-[1px]"
-          onClick={() => setMobileFabMenuOpen(false)}
+          className="hidden md:flex fixed inset-0 z-[45] items-center justify-center bg-[#14121F]/22 backdrop-blur-[1.5px] p-6 pt-[calc(24px+var(--pebble-safe-top))]"
+          onClick={() => setCommandPanelMode("closed")}
         >
           <div
-            className="fixed right-4 bottom-[calc(140px+env(safe-area-inset-bottom))] w-48 rounded-[16px] border border-hairline bg-surface p-1.5 shadow-pebble space-y-0.5"
+            className="w-full max-w-[840px] h-[min(86dvh,780px)] rounded-[22px] border border-hairline bg-surface shadow-pebble overflow-hidden"
             onClick={(e) => e.stopPropagation()}
-            role="menu"
-            aria-label="Quick capture options"
           >
-            {[
-              { type: "note" as const, label: "New Note", icon: FileText, color: "#580CF1" },
-              { type: "todo" as const, label: "New To-Do", icon: CheckSquare, color: "#12B76A" },
-              { type: "event" as const, label: "New Event", icon: CalendarDays, color: "#0EA5E9" },
-              { type: "reminder" as const, label: "New Reminder", icon: AlarmClock, color: "#F59E0B" },
-            ].map((item) => {
-              const Icon = item.icon;
-              return (
-                <button
-                  key={item.type}
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setMobileFabMenuOpen(false);
-                    openQuickCapture(item.type);
-                  }}
-                  className="flex w-full items-center gap-2.5 rounded-[10px] px-3 py-2.5 text-[14px] font-heading font-semibold text-ink hover:bg-subtle active:bg-selected cursor-pointer"
-                >
-                  <Icon className="h-4 w-4 shrink-0" style={{ color: item.color }} />
-                  <span>{item.label}</span>
-                </button>
-              );
-            })}
+            <CommandWorkspace
+              layout="expanded"
+              embedded
+              onClose={() => setCommandPanelMode("closed")}
+              onRestoreRail={() => setCommandPanelMode("rail")}
+            />
           </div>
         </div>
       )}
 
-      <button
-        type="button"
-        onClick={() => setMobileFabMenuOpen((v) => !v)}
-        aria-label={mobileFabMenuOpen ? "Close quick capture menu" : "Quick capture"}
-        aria-expanded={mobileFabMenuOpen}
-        className="md:hidden fixed right-4 bottom-[calc(76px+env(safe-area-inset-bottom))] z-40 inline-flex h-14 w-14 items-center justify-center rounded-full bg-brand-gradient text-white shadow-fab active:scale-95 transition-transform"
-      >
-        <Plus
+      {/* Mobile Full-Height Command Sheet */}
+      {commandPanelMode !== "closed" && cleanPath !== "/command" && (
+        <div
+          className="md:hidden fixed inset-0 z-[45] flex flex-col bg-surface pt-[var(--pebble-safe-top)] pb-[var(--pebble-safe-bottom)]"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Quick command"
+        >
+          <CommandWorkspace
+            layout="mobile"
+            onClose={() => setCommandPanelMode("closed")}
+            onNavigateItem={() => setCommandPanelMode("closed")}
+          />
+        </div>
+      )}
+
+      {/* Desktop Drag Snap Corner Guides */}
+      {fabDragPos && commandPanelMode === "closed" && cleanPath !== "/command" && (
+        <>
+          <div
+            aria-hidden="true"
+            className={cn(
+              "hidden md:flex fixed bottom-6 z-[39] h-14 w-14 items-center justify-center rounded-full border-2 border-dashed transition-all pointer-events-none",
+              sidebarCollapsed ? "md:left-6 lg:left-[96px]" : "md:left-6 lg:left-[284px]",
+              fabPreviewCorner === "left"
+                ? "border-brand bg-selected/70 scale-110"
+                : "border-border-strong bg-surface/60 opacity-70"
+            )}
+          />
+          <div
+            aria-hidden="true"
+            className={cn(
+              "hidden md:flex fixed right-6 bottom-6 z-[39] h-14 w-14 items-center justify-center rounded-full border-2 border-dashed transition-all pointer-events-none",
+              fabPreviewCorner === "right"
+                ? "border-brand bg-selected/70 scale-110"
+                : "border-border-strong bg-surface/60 opacity-70"
+            )}
+          />
+        </>
+      )}
+
+      {/* Floating Quick Command FAB (visible when panel is closed; draggable to left/right main corner on desktop) */}
+      {commandPanelMode === "closed" && cleanPath !== "/command" && (
+        <button
+          type="button"
+          onPointerDown={handleFabPointerDown}
+          onClick={() => {
+            if (suppressFabClickRef.current) return;
+            if (navigator.onLine) {
+              void fetch(apiUrl("/api/ai/command?warm=1")).catch(() => undefined);
+            }
+            setCommandPanelMode("rail");
+          }}
+          onPointerEnter={() => {
+            if (navigator.onLine) {
+              void fetch(apiUrl("/api/ai/command?warm=1")).catch(() => undefined);
+            }
+          }}
+          style={
+            fabDragPos
+              ? { left: `${fabDragPos.x}px`, top: `${fabDragPos.y}px`, right: "auto", bottom: "auto" }
+              : undefined
+          }
+          aria-label="Open quick command"
+          title="Open quick command (Ctrl/Cmd + J) · Drag to move corner"
           className={cn(
-            "h-6 w-6 stroke-[2.5] transition-transform duration-150",
-            mobileFabMenuOpen && "rotate-45"
+            "fixed z-40 inline-flex h-14 w-14 items-center justify-center rounded-full bg-brand-gradient text-white shadow-fab focus:outline-none focus-visible:ring-4 focus-visible:ring-brand/30",
+            fabDragPos
+              ? "cursor-grabbing scale-105 transition-none"
+              : cn(
+                  "cursor-pointer hover:scale-[1.04] active:scale-95 transition-transform",
+                  "right-4 bottom-[calc(76px+var(--pebble-safe-bottom))] md:bottom-6",
+                  fabCorner === "left"
+                    ? sidebarCollapsed
+                      ? "md:right-auto md:left-6 lg:left-[96px]"
+                      : "md:right-auto md:left-6 lg:left-[284px]"
+                    : "md:right-6"
+                )
           )}
-        />
-      </button>
-      */}
+        >
+          <AnimatedCommandIcon state="idle" size={28} variant="fab" />
+        </button>
+      )}
 
       {/* Mobile Safe-Area Bottom Navigation */}
       <nav
@@ -697,6 +989,15 @@ export function WorkspaceShell({
       <QuickCaptureModal />
       <HelpModal />
       <ReminderEngine />
+      <ConfirmDialog
+        open={signOutConfirmOpen}
+        title="Sign out of Pebble?"
+        description="Your local cache on this device will be cleared and your current session will end."
+        confirmLabel="Sign Out"
+        loading={signingOut}
+        onConfirm={() => void handleSignOut()}
+        onCancel={() => setSignOutConfirmOpen(false)}
+      />
     </div>
   );
 }

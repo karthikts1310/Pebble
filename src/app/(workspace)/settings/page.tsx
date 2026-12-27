@@ -9,16 +9,19 @@ import {
   Database,
   Globe,
   Info,
+  KeyRound,
   LogOut,
+  Pencil,
   RefreshCw,
   Shield,
-  Sun,
   Trash2,
   User,
+  X,
 } from "lucide-react";
 import { toast } from "sonner";
-import { PasswordField } from "@/components/auth/PasswordField";
+import { ChangePasswordModal } from "@/components/settings/ChangePasswordModal";
 import { Button } from "@/components/ui/Button";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { clearPersistedAuthIdentity, signOutSafely } from "@/lib/auth-persistence";
 import { clearUserLocalData } from "@/lib/db/dexie";
 import {
@@ -35,7 +38,6 @@ import { apiUrl } from "@/lib/routes";
 import { createClient } from "@/lib/supabase/client";
 import { useWorkspaceStore } from "@/store/workspace";
 import {
-  checkPasswordRequirements,
   cn,
   COMMON_TIMEZONES,
   formatDateByPref,
@@ -60,13 +62,10 @@ export default function SettingsPage() {
   const syncNow = useWorkspaceStore((s) => s.syncNow);
   const resetWorkspace = useWorkspaceStore((s) => s.resetWorkspace);
 
-  const [fullNameDraft, setFullNameDraft] = useState<string | null>(null);
-  const fullName = fullNameDraft ?? profile?.full_name ?? "";
+  const [editingName, setEditingName] = useState(false);
+  const [fullNameDraft, setFullNameDraft] = useState("");
   const [savingName, setSavingName] = useState(false);
-
-  const [newPassword, setNewPassword] = useState("");
-  const [confirmPassword, setConfirmPassword] = useState("");
-  const [savingPassword, setSavingPassword] = useState(false);
+  const [passwordModalOpen, setPasswordModalOpen] = useState(false);
 
   const [pushOverride, setPushOverride] = useState<NotificationPermission | null>(null);
   const [nativePerms, setNativePerms] = useState<NativeAlarmPermissions | null>(null);
@@ -85,10 +84,17 @@ export default function SettingsPage() {
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleteConfirm, setDeleteConfirm] = useState("");
   const [deleting, setDeleting] = useState(false);
+  const [signOutOpen, setSignOutOpen] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
+
+  const handleStartEditName = () => {
+    setFullNameDraft(profile?.full_name ?? "");
+    setEditingName(true);
+  };
 
   const handleSaveName = async (e: React.FormEvent) => {
     e.preventDefault();
-    const clean = fullName.trim();
+    const clean = fullNameDraft.trim();
     if (clean.length < 2) {
       toast.error("Full name must be at least 2 characters.");
       return;
@@ -96,36 +102,10 @@ export default function SettingsPage() {
     setSavingName(true);
     try {
       await updateProfile({ full_name: clean });
-      setFullNameDraft(null);
+      setEditingName(false);
       toast.success("Profile name updated");
     } finally {
       setSavingName(false);
-    }
-  };
-
-  const handlePasswordChange = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!checkPasswordRequirements(newPassword).valid) {
-      toast.error("Please meet all password requirements.");
-      return;
-    }
-    if (newPassword !== confirmPassword) {
-      toast.error("Passwords do not match.");
-      return;
-    }
-    setSavingPassword(true);
-    try {
-      const supabase = createClient();
-      const { error } = await supabase.auth.updateUser({ password: newPassword });
-      if (error) {
-        toast.error(error.message);
-        return;
-      }
-      setNewPassword("");
-      setConfirmPassword("");
-      toast.success("Password updated successfully");
-    } finally {
-      setSavingPassword(false);
     }
   };
 
@@ -141,12 +121,18 @@ export default function SettingsPage() {
   };
 
   const handleSignOut = async () => {
-    await cancelAllNativeAlarms();
-    await signOutSafely();
-    if (userId) await clearUserLocalData(userId);
-    resetWorkspace();
-    router.replace("/");
-    router.refresh();
+    setSigningOut(true);
+    try {
+      await cancelAllNativeAlarms();
+      await signOutSafely();
+      if (userId) await clearUserLocalData(userId);
+      resetWorkspace();
+      setSignOutOpen(false);
+      router.replace("/");
+      router.refresh();
+    } finally {
+      setSigningOut(false);
+    }
   };
 
   const handleDeleteAccount = async () => {
@@ -207,82 +193,89 @@ export default function SettingsPage() {
           <h3 className="font-heading text-[16px] font-bold text-ink">Account</h3>
         </div>
 
-        <div className="flex items-center gap-3.5 rounded-[14px] border border-hairline bg-canvas p-4">
-          <span className="inline-flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-brand-gradient font-heading text-[16px] font-bold text-white">
-            {getInitials(profile?.full_name, userEmail)}
-          </span>
-          <div className="min-w-0">
-            <p className="truncate font-heading text-[15px] font-bold text-ink">
-              {profile?.full_name || "Pebble User"}
-            </p>
-            <div className="flex flex-wrap items-center gap-2">
-              <p className="truncate text-[13px] text-ink-secondary">{userEmail}</p>
-              <span className="inline-flex items-center gap-1 rounded-full bg-[#ECFDF3] px-2 py-0.5 text-[10.5px] font-semibold text-[#047857]">
-                <Check className="h-2.5 w-2.5 stroke-[3]" /> Verified
+        <div className="rounded-[14px] border border-hairline bg-canvas p-4 space-y-3">
+          <div className="flex items-start sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-3.5 min-w-0 flex-1">
+              <span className="inline-flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-brand-gradient font-heading text-[16px] font-bold text-white">
+                {getInitials(profile?.full_name, userEmail)}
               </span>
+              <div className="min-w-0 flex-1">
+                {!editingName ? (
+                  <p className="truncate font-heading text-[15px] font-bold text-ink">
+                    {profile?.full_name || "Pebble User"}
+                  </p>
+                ) : (
+                  <form
+                    onSubmit={handleSaveName}
+                    className="flex flex-wrap items-center gap-2"
+                  >
+                    <input
+                      id="settings-name"
+                      type="text"
+                      autoFocus
+                      value={fullNameDraft}
+                      onChange={(e) => setFullNameDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Escape") setEditingName(false);
+                      }}
+                      placeholder="Your name"
+                      aria-label="Full Name"
+                      className="h-9 min-w-[160px] flex-1 rounded-[9px] border border-brand bg-surface px-3 text-[13.5px] font-semibold text-ink focus:outline-none focus:ring-2 focus:ring-brand/15"
+                    />
+                    <Button type="submit" size="sm" loading={savingName}>
+                      Save
+                    </Button>
+                    <button
+                      type="button"
+                      onClick={() => setEditingName(false)}
+                      disabled={savingName}
+                      aria-label="Cancel edit name"
+                      className="inline-flex h-9 w-9 items-center justify-center rounded-[9px] border border-hairline bg-surface text-ink-muted hover:bg-subtle hover:text-ink cursor-pointer"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </form>
+                )}
+                <div className="mt-0.5 flex flex-wrap items-center gap-2">
+                  <p className="truncate text-[13px] text-ink-secondary">{userEmail}</p>
+                  <span className="inline-flex items-center gap-1 rounded-full bg-[#ECFDF3] px-2 py-0.5 text-[10.5px] font-semibold text-[#047857]">
+                    <Check className="h-2.5 w-2.5 stroke-[3]" /> Verified
+                  </span>
+                </div>
+              </div>
             </div>
+
+            {!editingName && (
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={handleStartEditName}
+                aria-label="Edit name"
+              >
+                <Pencil className="h-3.5 w-3.5" />
+                <span>Edit</span>
+              </Button>
+            )}
           </div>
         </div>
 
-        <form onSubmit={handleSaveName} className="flex flex-col sm:flex-row sm:items-end gap-3">
-          <div className="flex-1 space-y-1.5">
-            <label htmlFor="settings-name" className="block font-heading text-[13px] font-semibold text-ink">
-              Full Name
-            </label>
-            <input
-              id="settings-name"
-              type="text"
-              value={fullName}
-              onChange={(e) => setFullNameDraft(e.target.value)}
-              className="h-10 w-full rounded-[10px] border border-hairline bg-surface px-3.5 text-[14px] text-ink focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/15"
-            />
-          </div>
-          <Button type="submit" loading={savingName}>
-            Save Name
-          </Button>
-        </form>
-
-        <div className="border-t border-hairline pt-5">
-          <h4 className="font-heading text-[14px] font-bold text-ink mb-3">Change Password</h4>
-          <form onSubmit={handlePasswordChange} className="space-y-3.5 max-w-md">
-            <PasswordField
-              id="settings-new-pw"
-              label="New Password"
-              value={newPassword}
-              onChange={setNewPassword}
-              autoComplete="new-password"
-              showRequirements
-            />
-            <PasswordField
-              id="settings-confirm-pw"
-              label="Confirm New Password"
-              value={confirmPassword}
-              onChange={setConfirmPassword}
-              autoComplete="new-password"
-            />
-            <Button type="submit" variant="secondary" loading={savingPassword}>
-              Update Password
-            </Button>
-          </form>
-        </div>
-      </section>
-
-      {/* Appearance */}
-      <section className="rounded-[18px] border border-hairline bg-surface p-5 sm:p-6 space-y-3">
-        <div className="flex items-center gap-2.5">
-          <Sun className="h-4 w-4 text-brand" />
-          <h3 className="font-heading text-[16px] font-bold text-ink">Appearance</h3>
-        </div>
-        <div className="flex items-center justify-between gap-4 rounded-[12px] border border-hairline bg-canvas p-4">
+        <div className="border-t border-hairline pt-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            <p className="font-heading text-[14px] font-semibold text-ink">Light Theme (Fixed for v1)</p>
-            <p className="text-[13px] text-ink-secondary">
-              Pebble is crafted exclusively with a calm, high-contrast light palette.
+            <h4 className="font-heading text-[14px] font-bold text-ink">Password</h4>
+            <p className="text-[12.5px] text-ink-muted">
+              Update your password using your current password or email OTP.
             </p>
           </div>
-          <span className="shrink-0 rounded-full border border-brand-tint-mid bg-selected px-3 py-1 font-heading text-[12px] font-semibold text-brand">
-            Active
-          </span>
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            onClick={() => setPasswordModalOpen(true)}
+          >
+            <KeyRound className="h-3.5 w-3.5" />
+            Change Password
+          </Button>
         </div>
       </section>
 
@@ -579,7 +572,7 @@ export default function SettingsPage() {
               Clears your local cache on this device and ends your session.
             </p>
           </div>
-          <Button variant="secondary" size="sm" onClick={() => void handleSignOut()}>
+          <Button variant="secondary" size="sm" onClick={() => setSignOutOpen(true)}>
             <LogOut className="h-4 w-4" />
             Sign Out
           </Button>
@@ -640,6 +633,21 @@ export default function SettingsPage() {
           </div>
         </div>
       )}
+      <ChangePasswordModal
+        open={passwordModalOpen}
+        userEmail={userEmail || ""}
+        onClose={() => setPasswordModalOpen(false)}
+      />
+
+      <ConfirmDialog
+        open={signOutOpen}
+        title="Sign out of Pebble?"
+        description="Your local cache on this device will be cleared and your current session will end."
+        confirmLabel="Sign Out"
+        loading={signingOut}
+        onConfirm={() => void handleSignOut()}
+        onCancel={() => setSignOutOpen(false)}
+      />
     </div>
   );
 }

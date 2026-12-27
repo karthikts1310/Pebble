@@ -297,6 +297,7 @@ export function NoteRichEditor({
   const onToggleLinkedTodoRef = useRef(onToggleLinkedTodo);
   const prevTaskStatesRef = useRef<Map<string, boolean[]>>(new Map());
   const isApplyingExternalSyncRef = useRef(false);
+  const lastLocalSaveJsonRef = useRef<string>("");
   const editorRef = useRef<Editor | null>(null);
   const [, forceToolbarTick] = useState(0);
 
@@ -366,6 +367,7 @@ export function NoteRichEditor({
       saveTimerRef.current = null;
     }
     if (pendingPayloadRef.current) {
+      lastLocalSaveJsonRef.current = JSON.stringify(pendingPayloadRef.current.json);
       onSaveRef.current(pendingPayloadRef.current.json, pendingPayloadRef.current.text);
       pendingPayloadRef.current = null;
     }
@@ -515,6 +517,7 @@ export function NoteRichEditor({
     editorRef.current = editor;
     if (editor) {
       prevTaskStatesRef.current = collectTaskStates(editor);
+      lastLocalSaveJsonRef.current = JSON.stringify(editor.getJSON());
     }
     if (getContentRef) {
       getContentRef.current = () => {
@@ -526,6 +529,7 @@ export function NoteRichEditor({
         pendingPayloadRef.current = null;
         const json = editor.getJSON() as NonNullable<Json>;
         const text = extractPlainTextFromDoc(json);
+        lastLocalSaveJsonRef.current = JSON.stringify(json);
         onDirtyRef.current?.(false);
         return { json, text };
       };
@@ -534,6 +538,25 @@ export function NoteRichEditor({
       if (getContentRef) getContentRef.current = null;
     };
   }, [editor, getContentRef]);
+
+  // Sync external page updates (e.g. from AI Command Chat or background sync) into open editor
+  useEffect(() => {
+    if (!editor || pendingPayloadRef.current) return;
+    const resolved = resolveTiptapContent(initialJson, initialText);
+    const incomingSerialized = JSON.stringify(resolved);
+    if (
+      incomingSerialized === lastLocalSaveJsonRef.current ||
+      incomingSerialized === JSON.stringify(editor.getJSON())
+    ) {
+      return;
+    }
+
+    isApplyingExternalSyncRef.current = true;
+    editor.commands.setContent(resolved, { emitUpdate: false });
+    prevTaskStatesRef.current = collectTaskStates(editor);
+    lastLocalSaveJsonRef.current = JSON.stringify(editor.getJSON());
+    isApplyingExternalSyncRef.current = false;
+  }, [editor, initialJson, initialText]);
 
   // Keep note checklist items synced with linked To-Do completion status
   useEffect(() => {

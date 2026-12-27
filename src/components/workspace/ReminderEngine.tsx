@@ -7,8 +7,10 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/Button";
 import {
   ALARM_RING_DURATION_MS,
+  DEFAULT_ALARM_SOUND_PRESET,
   MAX_ALARM_RETRIES,
   playAlarmSoundPulse,
+  stopAlarmSound,
   triggerAlarmVibration,
 } from "@/lib/alarms";
 import {
@@ -165,7 +167,7 @@ export function ReminderEngine() {
         continue;
       }
 
-      const preset = (alarm.sound_preset as SoundPreset) || "chime";
+      const preset = (alarm.sound_preset as SoundPreset) || DEFAULT_ALARM_SOUND_PRESET;
       const clockLabel = formatTimeOfDay(alarm.time_of_day, timeFormat);
 
       // Native Android plays its own native audio & posts its own notification via AlarmManager
@@ -178,7 +180,6 @@ export function ReminderEngine() {
           tag: `pebble-alarm-${alarm.id}`,
         });
         if (vibrationEnabled) triggerAlarmVibration(preset);
-        if (soundEnabled) playAlarmSoundPulse(preset);
       }
 
       setRemainingSecs(Math.round(ALARM_RING_DURATION_MS / 1000));
@@ -225,7 +226,6 @@ export function ReminderEngine() {
       }
 
       if (todo.reminder_type === "alarm") {
-        if (soundEnabled) playAlarmSoundPulse("chime");
         setRingingTodoId(todo.id);
       } else {
         if (soundEnabled) playAlarmSoundPulse("chime");
@@ -235,6 +235,7 @@ export function ReminderEngine() {
             label: "Complete",
             onClick: () => {
               toggleTodo(todo.id);
+              toast.success("Task marked complete");
             },
           },
         });
@@ -281,7 +282,6 @@ export function ReminderEngine() {
       }
 
       if (evt.reminder_type === "alarm") {
-        if (soundEnabled) playAlarmSoundPulse("chime");
         setRingingEventId(evt.id);
       } else {
         if (soundEnabled) playAlarmSoundPulse("chime");
@@ -325,12 +325,16 @@ export function ReminderEngine() {
   useEffect(() => {
     if (!ringingAlarm) return;
     const activeAlarm = ringingAlarm;
-    const preset = (activeAlarm.sound_preset as SoundPreset) || "chime";
+    const preset = (activeAlarm.sound_preset as SoundPreset) || DEFAULT_ALARM_SOUND_PRESET;
+
+    if (!nativeAndroid && soundEnabled) {
+      playAlarmSoundPulse(preset, { loop: preset === "pulse" });
+    }
 
     const pulseInterval = nativeAndroid
       ? null
       : setInterval(() => {
-          if (soundEnabled) playAlarmSoundPulse(preset);
+          if (soundEnabled && preset !== "pulse") playAlarmSoundPulse(preset);
           if (vibrationEnabled) triggerAlarmVibration(preset);
         }, 2800);
 
@@ -339,6 +343,7 @@ export function ReminderEngine() {
     }, 1000);
 
     const stopTimer = setTimeout(() => {
+      stopAlarmSound();
       const outcome = missAlarm(activeAlarm.id);
       setRingingAlarmId(null);
       if (outcome === "retried") {
@@ -350,19 +355,20 @@ export function ReminderEngine() {
     }, ALARM_RING_DURATION_MS);
 
     return () => {
+      stopAlarmSound();
       if (pulseInterval) clearInterval(pulseInterval);
       clearInterval(countdownInterval);
       clearTimeout(stopTimer);
     };
   }, [ringingAlarm, nativeAndroid, soundEnabled, vibrationEnabled, missAlarm]);
 
-  // Subtle repeat pulse while Task or Event Alarm modal is open
+  // Repeat Modern Reminder tone while Task or Event Alarm modal is open
   useEffect(() => {
     if ((!ringingTodo && !ringingEvent) || !soundEnabled) return;
-    const timer = setInterval(() => {
-      playAlarmSoundPulse("chime");
-    }, 6000);
-    return () => clearInterval(timer);
+    playAlarmSoundPulse(DEFAULT_ALARM_SOUND_PRESET, { loop: true });
+    return () => {
+      stopAlarmSound();
+    };
   }, [ringingTodo, ringingEvent, soundEnabled]);
 
   // Standalone Alarm Ringing Modal
@@ -415,6 +421,7 @@ export function ReminderEngine() {
             <Button
               variant="secondary"
               onClick={() => {
+                stopAlarmSound();
                 void stopNativeAlarmRing();
                 snoozeAlarm(ringingAlarm.id, snoozeMins);
                 toast.success(`Snoozed for ${snoozeMins} minutes`);
@@ -426,6 +433,7 @@ export function ReminderEngine() {
             <Button
               variant="primary"
               onClick={() => {
+                stopAlarmSound();
                 void stopNativeAlarmRing();
                 dismissAlarm(ringingAlarm.id);
                 toast.success("Alarm dismissed");
@@ -441,6 +449,7 @@ export function ReminderEngine() {
             <button
               type="button"
               onClick={() => {
+                stopAlarmSound();
                 void stopNativeAlarmRing();
                 snoozeAlarm(ringingAlarm.id, 5);
                 toast.success("Snoozed for 5 minutes");
@@ -530,9 +539,9 @@ export function ReminderEngine() {
   const handleTodoComplete = () => {
     const next = toggleTodo(ringingTodo.id);
     if (next) {
-      toast.success("Completed · Next occurrence scheduled");
+      toast.success("Task marked complete · Next occurrence scheduled");
     } else {
-      toast.success("Task completed");
+      toast.success("Task marked complete");
     }
     setRingingTodoId(null);
   };

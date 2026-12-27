@@ -142,9 +142,9 @@ export function DayAgendaPanel({
     if (nextDone) {
       triggerTodoCompletionFeedback(soundEnabled, vibrationEnabled);
       if (recurringNext) {
-        toast.success("Completed · Next recurring task scheduled");
+        toast.success("Task marked complete · Next recurring task scheduled");
       } else {
-        toast.success("Task completed");
+        toast.success("Task marked complete");
       }
     }
   };
