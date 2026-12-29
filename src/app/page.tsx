@@ -14,7 +14,7 @@ const features = [
   { icon: CheckSquare, title: "Smart to-dos", text: "Group tasks, set priorities and due dates, and repeat the things you do regularly.", color: "green" },
   { icon: CalendarDays, title: "Calendar", text: "See events, due tasks and alarms together in a monthly view and daily agenda.", color: "blue" },
   { icon: AlarmClock, title: "Alarms & reminders", text: "Set recurring alarms, choose reminder alerts and snooze when you need more time.", color: "amber" },
-  { icon: Sparkles, title: "Pebble Command", text: "AI interprets voice or text commands and creates notes, to-dos, events and alarms for you.", color: "violet" },
+  { icon: Sparkles, title: "Pebble Command", text: "Get quick help creating notes, to-dos, events and alarms with optional voice or text commands.", color: "violet" },
   { icon: Search, title: "Instant search", text: "Find what you need across your workspace with quick search and the Ctrl+K shortcut.", color: "rose" },
 ];
 
@@ -28,8 +28,8 @@ export default function LandingPage() {
             <div className="lp-container lp-hero-grid">
               <div className="lp-hero-copy">
                 <h1 className="lp-brand-heading"><PebbleLogo size={76} textClassName="lp-brand-name" /></h1>
-                <div className="lp-ai-label"><Sparkles size={17} /> AI-powered workspace</div>
-                <p>Speak or type a command and Pebble’s AI can create notes, to-dos, events and alarms for you. Keep your plans and ideas together in one workspace.</p>
+                <div className="lp-ai-label"><Sparkles size={17} /> Quick AI assistance</div>
+                <p>Organize your notes, to-dos, events and reminders in one calm workspace. When you need a hand, Pebble’s AI offers quick assistance through voice or text.</p>
                 <div className="lp-actions">
                   <Link className="lp-primary" href="/signup">Get started <ArrowRight size={19} /></Link>
                   <a className="lp-secondary" href="#mobile-app"><Smartphone size={19} /> Get the Android app</a>
@@ -76,7 +76,7 @@ export default function LandingPage() {
                   <h2>Your workspace, wherever you go.</h2>
                   <p>Keep capturing notes, checking tasks and managing reminders on Android. Work offline and sync changes when you reconnect.</p>
                   <AndroidDownloadButton variant="primary" label="Download Android APK" />
-                  <span className="lp-download-note">{ANDROID_APK_DOWNLOAD_URL ? "Android · APK installation" : "Android release link coming soon"}</span>
+                  <span className="lp-download-note">{ANDROID_APK_DOWNLOAD_URL ? "Android · APK installation" : ""}</span>
                 </div>
                 <LandingPreview mobile />
               </div>
