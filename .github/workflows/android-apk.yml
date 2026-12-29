@@ -2,19 +2,6 @@ name: Build Pebble Android APK
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - main
-    paths:
-      - "src/**"
-      - "public/**"
-      - "android/**"
-      - "scripts/**"
-      - "capacitor.config.ts"
-      - "next.config.ts"
-      - "package.json"
-      - "package-lock.json"
-      - ".github/workflows/android-apk.yml"
 
 jobs:
   build-android-apk:
