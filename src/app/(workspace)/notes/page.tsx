@@ -41,14 +41,27 @@ import type { DateFormatOption, TimeFormatOption } from "@/types/database";
 
 export default function NotesListPage() {
   const userId = useWorkspaceStore((s) => s.userId);
+  const activeWorkspaceId = useWorkspaceStore((s) => s.activeWorkspaceId);
   const hydrated = useWorkspaceStore((s) => s.hydrated);
   if (!hydrated) {
     return <div className="text-[14px] text-ink-muted">Loading notes...</div>;
   }
-  return <NotesListView key={userId ?? "anon"} userId={userId} />;
+  return (
+    <NotesListView
+      key={`${userId ?? "anon"}:${activeWorkspaceId ?? "none"}`}
+      userId={userId}
+      workspaceId={activeWorkspaceId}
+    />
+  );
 }
 
-function NotesListView({ userId }: { userId: string | null }) {
+function NotesListView({
+  userId,
+  workspaceId,
+}: {
+  userId: string | null;
+  workspaceId: string | null;
+}) {
   const router = useRouter();
   const notes = useWorkspaceStore((s) => s.notes);
   const notePages = useWorkspaceStore((s) => s.notePages);
@@ -58,12 +71,14 @@ function NotesListView({ userId }: { userId: string | null }) {
   const togglePinNote = useWorkspaceStore((s) => s.togglePinNote);
   const deleteNote = useWorkspaceStore((s) => s.deleteNote);
 
-  const [prefs, setPrefs] = useState<NotesPagePrefs>(() => loadNotesPrefs(userId));
+  const [prefs, setPrefs] = useState<NotesPagePrefs>(() =>
+    loadNotesPrefs(userId, workspaceId)
+  );
   const { tab, colorFilter, sortField, sortDir, view } = prefs;
   const updatePrefs = (patch: Partial<NotesPagePrefs>) => {
     setPrefs((prev) => {
       const next = { ...prev, ...patch };
-      saveNotesPrefs(userId, next);
+      saveNotesPrefs(userId, next, workspaceId);
       return next;
     });
   };

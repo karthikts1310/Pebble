@@ -14,6 +14,7 @@ import { createPortal } from "react-dom";
 import {
   AlarmClock,
   ArrowUp,
+  BriefcaseBusiness,
   CalendarDays,
   Check,
   CheckSquare,
@@ -29,6 +30,7 @@ import {
   RotateCcw,
   SquarePen,
   Trash2,
+  UserRound,
   WifiOff,
   X,
 } from "lucide-react";
@@ -149,6 +151,8 @@ export function CommandWorkspace({
 }: CommandWorkspaceProps) {
   const router = useRouter();
   const userId = useWorkspaceStore((s) => s.userId);
+  const workspaces = useWorkspaceStore((s) => s.workspaces);
+  const activeWorkspaceId = useWorkspaceStore((s) => s.activeWorkspaceId);
   const profile = useWorkspaceStore((s) => s.profile);
   const todoGroups = useWorkspaceStore((s) => s.todoGroups);
   const todos = useWorkspaceStore((s) => s.todos);
@@ -157,9 +161,15 @@ export function CommandWorkspace({
   const calendarEvents = useWorkspaceStore((s) => s.calendarEvents);
   const toggleTodo = useWorkspaceStore((s) => s.toggleTodo);
 
+  const activeWorkspace = useMemo(
+    () => workspaces.find((w) => w.id === activeWorkspaceId) ?? null,
+    [workspaces, activeWorkspaceId]
+  );
+
   const [threads, setThreads] = useState<CommandThread[]>([]);
   const [activeThreadId, setActiveThreadId] = useState<string>("");
-  const [threadsLoaded, setThreadsLoaded] = useState(false);
+  const [loadedScope, setLoadedScope] = useState<string | null>(null);
+  const threadsLoaded = loadedScope === `${userId ?? ""}:${activeWorkspaceId ?? ""}`;
   const [threadMenuOpen, setThreadMenuOpen] = useState(false);
   const [openThreadMenu, setOpenThreadMenu] = useState<{
     thread: CommandThread;
@@ -212,6 +222,7 @@ export function CommandWorkspace({
   const recordingTickRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const autoStopTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const doneTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const aiAbortRef = useRef<AbortController | null>(null);
 
   const timezone = profile?.timezone || getBrowserTimezone();
 
@@ -262,23 +273,27 @@ export function CommandWorkspace({
   }, []);
 
   useEffect(() => {
-    if (!userId) return;
+    if (!userId || !activeWorkspaceId) return;
     let active = true;
-    loadCommandThreads(userId).then((loaded) => {
+    const scopeKey = `${userId}:${activeWorkspaceId}`;
+    loadCommandThreads(userId, activeWorkspaceId).then((loaded) => {
       if (!active) return;
       setThreads(loaded.threads);
       setActiveThreadId(loaded.activeThreadId);
-      setThreadsLoaded(true);
+      setLoadedScope(scopeKey);
+      setOrbState(navigator.onLine ? "idle" : "offline");
     });
     return () => {
       active = false;
+      aiAbortRef.current?.abort();
+      aiAbortRef.current = null;
     };
-  }, [userId]);
+  }, [userId, activeWorkspaceId]);
 
   useEffect(() => {
-    if (!userId || !threadsLoaded || !activeThreadId) return;
-    void saveCommandThreads(userId, { activeThreadId, threads });
-  }, [userId, threadsLoaded, activeThreadId, threads]);
+    if (!userId || !activeWorkspaceId || !threadsLoaded || !activeThreadId) return;
+    void saveCommandThreads(userId, activeWorkspaceId, { activeThreadId, threads });
+  }, [userId, activeWorkspaceId, threadsLoaded, activeThreadId, threads]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
@@ -339,6 +354,7 @@ export function CommandWorkspace({
 
   useEffect(() => {
     return () => {
+      aiAbortRef.current?.abort();
       speechCancelRef.current = true;
       speechRef.current?.stop();
       audioDiscardRef.current = true;
@@ -573,12 +589,17 @@ export function CommandWorkspace({
 
       setOrbState("thinking");
 
+      const originWorkspaceId = activeWorkspaceId;
       const excludeIds = new Set(hydratedWorkingSet.map((i) => i.id));
       const candidates = cleanText ? findCandidateItems(cleanText, excludeIds) : [];
 
       const needsThreadTitle =
         !activeThread?.isCustomTitle &&
         messages.filter((m) => m.role === "assistant" && !m.error).length === 0;
+
+      const controller = new AbortController();
+      aiAbortRef.current?.abort();
+      aiAbortRef.current = controller;
 
       try {
         let accessToken: string | undefined;
@@ -588,8 +609,16 @@ export function CommandWorkspace({
           accessToken = sessionData.session?.access_token;
         }
 
+        const otherWorkspaces = workspaces
+          .filter((w) => w.id !== originWorkspaceId)
+          .map((w) => ({
+            name: w.name,
+            type: (w.type === "work" ? "work" : "personal") as "personal" | "work",
+          }));
+
         const res = await fetch(apiUrl("/api/ai/command"), {
           method: "POST",
+          signal: controller.signal,
           headers: {
             "Content-Type": "application/json",
             ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
@@ -601,6 +630,15 @@ export function CommandWorkspace({
             timezone,
             nowIso: new Date().toISOString(),
             todayYmd: getDateInputOffset(0, timezone),
+            workspaceId: originWorkspaceId ?? undefined,
+            workspaceName: activeWorkspace?.name,
+            workspaceType:
+              activeWorkspace?.type === "work"
+                ? "work"
+                : activeWorkspace?.type === "personal"
+                  ? "personal"
+                  : undefined,
+            otherWorkspaces,
             history: buildCompactHistory(messages),
             lastItems: hydratedWorkingSet,
             candidates,
@@ -609,9 +647,18 @@ export function CommandWorkspace({
           }),
         });
 
+        // Never apply a late AI result if the user switched workspaces while waiting
+        if (originWorkspaceId !== useWorkspaceStore.getState().activeWorkspaceId) {
+          return;
+        }
+
         const data = (await res.json().catch(() => null)) as
           | (CommandApiResponse & { error?: string; code?: string })
           | null;
+
+        if (originWorkspaceId !== useWorkspaceStore.getState().activeWorkspaceId) {
+          return;
+        }
 
         if (!res.ok || !data) {
           if (data?.code === "MISSING_API_KEY") {
@@ -690,7 +737,13 @@ export function CommandWorkspace({
           ],
         }));
         flashDoneState();
-      } catch {
+      } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") {
+          return;
+        }
+        if (originWorkspaceId !== useWorkspaceStore.getState().activeWorkspaceId) {
+          return;
+        }
         setOrbState("error");
         mutateActiveThread((t) => ({
           ...t,
@@ -710,6 +763,9 @@ export function CommandWorkspace({
     [
       orbState,
       activeThread,
+      activeWorkspace,
+      activeWorkspaceId,
+      workspaces,
       lastItems,
       messages,
       timezone,
@@ -1202,8 +1258,19 @@ export function CommandWorkspace({
                   )}
                 />
               </button>
-              <p className="text-[11px] text-ink-muted truncate leading-tight">
-                {statusLabel}
+              <p className="flex items-center gap-1 text-[11px] text-ink-muted truncate leading-tight">
+                {activeWorkspace && (
+                  <span className="inline-flex items-center gap-1 font-medium text-brand shrink-0">
+                    {activeWorkspace.type === "work" ? (
+                      <BriefcaseBusiness className="h-2.5 w-2.5" />
+                    ) : (
+                      <UserRound className="h-2.5 w-2.5" />
+                    )}
+                    <span className="max-w-[110px] truncate">{activeWorkspace.name}</span>
+                    <span className="text-ink-muted">·</span>
+                  </span>
+                )}
+                <span className="truncate">{statusLabel}</span>
               </p>
 
               {/* Thread Switcher Dropdown */}

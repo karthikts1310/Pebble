@@ -78,6 +78,7 @@ export function TodosPageClient({
   initialTodoId,
 }: TodosPageClientProps) {
   const userId = useWorkspaceStore((s) => s.userId);
+  const activeWorkspaceId = useWorkspaceStore((s) => s.activeWorkspaceId);
   const hydrated = useWorkspaceStore((s) => s.hydrated);
   const urlFilter = normalizeFilter(initialFilter);
 
@@ -93,8 +94,9 @@ export function TodosPageClient({
 
   return (
     <TodosView
-      key={`${userId ?? "anon"}:${urlFilter ?? ""}:${initialQ}:${initialTodoId ?? ""}`}
+      key={`${userId ?? "anon"}:${activeWorkspaceId ?? "none"}:${urlFilter ?? ""}:${initialQ}:${initialTodoId ?? ""}`}
       userId={userId}
+      workspaceId={activeWorkspaceId}
       urlFilter={urlFilter}
       initialQuery={initialQ}
       initialTodoId={initialTodoId}
@@ -112,11 +114,13 @@ interface GroupSection {
 
 function TodosView({
   userId,
+  workspaceId,
   urlFilter,
   initialQuery,
   initialTodoId,
 }: {
   userId: string | null;
+  workspaceId: string | null;
   urlFilter: TodoFilterKey | null;
   initialQuery: string;
   initialTodoId?: string;
@@ -132,7 +136,7 @@ function TodosView({
   const deleteTodoGroup = useWorkspaceStore((s) => s.deleteTodoGroup);
   const clearCompletedTodos = useWorkspaceStore((s) => s.clearCompletedTodos);
 
-  const savedInitial = useMemo(() => loadTodosPrefs(userId), [userId]);
+  const savedInitial = useMemo(() => loadTodosPrefs(userId, workspaceId), [userId, workspaceId]);
   const initialMatchedTodo = useMemo(
     () =>
       initialTodoId
@@ -157,7 +161,7 @@ function TodosView({
   const updatePrefs = (patch: Partial<TodosPagePrefs>) => {
     setPrefs((prev) => {
       const next = { ...prev, ...patch };
-      saveTodosPrefs(userId, next);
+      saveTodosPrefs(userId, next, workspaceId);
       return next;
     });
   };

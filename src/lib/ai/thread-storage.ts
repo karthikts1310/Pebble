@@ -10,12 +10,20 @@ const THREAD_STALE_MS = 3 * 60 * 60 * 1000;
 const MAX_THREADS = 20;
 const MAX_MESSAGES_PER_THREAD = 60;
 
-function threadsMetaKey(userId: string): string {
+function threadsMetaKey(userId: string, workspaceId: string): string {
+  return `command_threads_v3:${userId}:${workspaceId}`;
+}
+
+function legacyV2MetaKey(userId: string): string {
   return `command_threads_v2:${userId}`;
 }
 
 function legacyMetaKey(userId: string): string {
   return `command_thread:${userId}`;
+}
+
+function legacyMigratedFlagKey(userId: string): string {
+  return `command_threads_v3_migrated:${userId}`;
 }
 
 export function createEmptyThread(): CommandThread {
@@ -55,13 +63,14 @@ function normalizeLoadedThread(thread: CommandThread): CommandThread {
 }
 
 export async function loadCommandThreads(
-  userId: string
+  userId: string,
+  workspaceId: string
 ): Promise<PersistedCommandThreads> {
   try {
     const db = getLocalDb();
-    const v2Record = await db.meta.get(threadsMetaKey(userId));
-    if (v2Record?.value) {
-      const parsed = JSON.parse(v2Record.value) as PersistedCommandThreads;
+    const v3Record = await db.meta.get(threadsMetaKey(userId, workspaceId));
+    if (v3Record?.value) {
+      const parsed = JSON.parse(v3Record.value) as PersistedCommandThreads;
       if (Array.isArray(parsed.threads) && parsed.threads.length > 0) {
         const threads = parsed.threads
           .filter((t) => Array.isArray(t.messages) && t.messages.length > 0)
@@ -77,26 +86,50 @@ export async function loadCommandThreads(
       }
     }
 
-    // Migrate legacy single-thread record if present
-    const legacyRecord = await db.meta.get(legacyMetaKey(userId));
-    if (legacyRecord?.value) {
-      const legacy = JSON.parse(legacyRecord.value) as PersistedCommandThread;
-      if (Array.isArray(legacy.messages) && legacy.messages.length > 0) {
-        const now = legacy.lastActiveAt || new Date().toISOString();
-        const migrated = normalizeLoadedThread({
-          id: generateId(),
-          title: "",
-          messages: legacy.messages,
-          lastItems: legacy.lastItems || [],
-          createdAt: now,
-          updatedAt: now,
-        });
-        migrated.title = deriveThreadTitle(migrated);
-        return {
-          activeThreadId: migrated.id,
-          threads: [migrated],
-        };
+    // Migrate legacy account-level threads once into the first loaded workspace
+    const migratedFlag = await db.meta.get(legacyMigratedFlagKey(userId));
+    if (!migratedFlag) {
+      const v2Record = await db.meta.get(legacyV2MetaKey(userId));
+      if (v2Record?.value) {
+        const parsed = JSON.parse(v2Record.value) as PersistedCommandThreads;
+        if (Array.isArray(parsed.threads) && parsed.threads.length > 0) {
+          const threads = parsed.threads
+            .filter((t) => Array.isArray(t.messages) && t.messages.length > 0)
+            .slice(0, MAX_THREADS)
+            .map(normalizeLoadedThread);
+          if (threads.length > 0) {
+            await db.meta.put({ key: legacyMigratedFlagKey(userId), value: workspaceId });
+            const activeExists = threads.some((t) => t.id === parsed.activeThreadId);
+            return {
+              activeThreadId: activeExists ? parsed.activeThreadId : threads[0].id,
+              threads,
+            };
+          }
+        }
       }
+
+      const legacyRecord = await db.meta.get(legacyMetaKey(userId));
+      if (legacyRecord?.value) {
+        const legacy = JSON.parse(legacyRecord.value) as PersistedCommandThread;
+        if (Array.isArray(legacy.messages) && legacy.messages.length > 0) {
+          const now = legacy.lastActiveAt || new Date().toISOString();
+          const migrated = normalizeLoadedThread({
+            id: generateId(),
+            title: "",
+            messages: legacy.messages,
+            lastItems: legacy.lastItems || [],
+            createdAt: now,
+            updatedAt: now,
+          });
+          migrated.title = deriveThreadTitle(migrated);
+          await db.meta.put({ key: legacyMigratedFlagKey(userId), value: workspaceId });
+          return {
+            activeThreadId: migrated.id,
+            threads: [migrated],
+          };
+        }
+      }
+      await db.meta.put({ key: legacyMigratedFlagKey(userId), value: workspaceId });
     }
   } catch {
     // Fallback to clean fresh thread
@@ -108,6 +141,7 @@ export async function loadCommandThreads(
 
 export async function saveCommandThreads(
   userId: string,
+  workspaceId: string,
   store: PersistedCommandThreads
 ): Promise<void> {
   try {
@@ -128,7 +162,7 @@ export async function saveCommandThreads(
       threads: nonEmptyThreads,
     };
     await db.meta.put({
-      key: threadsMetaKey(userId),
+      key: threadsMetaKey(userId, workspaceId),
       value: JSON.stringify(trimmed),
     });
   } catch {

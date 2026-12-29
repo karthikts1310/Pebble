@@ -31,6 +31,9 @@ function GlobalSearchDialog() {
   const calendarEvents = useWorkspaceStore((s) => s.calendarEvents);
   const alarms = useWorkspaceStore((s) => s.alarms);
   const profile = useWorkspaceStore((s) => s.profile);
+  const workspaces = useWorkspaceStore((s) => s.workspaces);
+  const activeWorkspaceId = useWorkspaceStore((s) => s.activeWorkspaceId);
+  const activeWorkspace = workspaces.find((w) => w.id === activeWorkspaceId);
   const tz = profile?.timezone || undefined;
   const dateFormat = (profile?.date_format ?? "MMM D, YYYY") as DateFormatOption;
   const timeFormat = (profile?.time_format ?? "12h") as TimeFormatOption;
@@ -218,7 +221,9 @@ function GlobalSearchDialog() {
         </div>
 
         <div className="flex items-center justify-between border-t border-hairline bg-canvas/70 px-4 py-2 text-[11.5px] text-ink-muted">
-          <span>Use ↑ ↓ to navigate · Enter to open</span>
+          <span>
+            {activeWorkspace ? `Searching ${activeWorkspace.name} · ` : ""}↑ ↓ to navigate · Enter to open
+          </span>
           <span className="font-mono">Esc</span>
         </div>
       </div>

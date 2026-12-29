@@ -32,6 +32,8 @@ import { GlobalSearchModal } from "@/components/workspace/GlobalSearchModal";
 import { QuickCaptureModal } from "@/components/workspace/QuickCaptureModal";
 import { HelpModal } from "@/components/workspace/HelpModal";
 import { ReminderEngine } from "@/components/workspace/ReminderEngine";
+import { WorkspaceCreateForm } from "@/components/workspace/WorkspaceCreateForm";
+import { WorkspaceSwitcher } from "@/components/workspace/WorkspaceSwitcher";
 import { clearUserLocalData } from "@/lib/db/dexie";
 import { signOutSafely } from "@/lib/auth-persistence";
 import { cancelAllNativeAlarms } from "@/lib/native-alarms";
@@ -39,6 +41,7 @@ import { apiUrl, noteHref } from "@/lib/routes";
 import { createClient } from "@/lib/supabase/client";
 import { useWorkspaceStore } from "@/store/workspace";
 import { cn, getInitials } from "@/lib/utils";
+import type { WorkspaceType } from "@/types/database";
 
 const PRIMARY_NAV = [
   { href: "/home", label: "Home", icon: Home },
@@ -68,6 +71,16 @@ export function WorkspaceShell({
   const syncNow = useWorkspaceStore((s) => s.syncNow);
   const resetWorkspace = useWorkspaceStore((s) => s.resetWorkspace);
   const profile = useWorkspaceStore((s) => s.profile);
+  const workspaces = useWorkspaceStore((s) => s.workspaces);
+  const activeWorkspaceId = useWorkspaceStore((s) => s.activeWorkspaceId);
+  const workspaceResolved = useWorkspaceStore((s) => s.workspaceResolved);
+  const hydrated = useWorkspaceStore((s) => s.hydrated);
+  const syncStatus = useWorkspaceStore((s) => s.syncStatus);
+  const lastSyncedAt = useWorkspaceStore((s) => s.lastSyncedAt);
+  const createWorkspaceOpen = useWorkspaceStore((s) => s.createWorkspaceOpen);
+  const setCreateWorkspaceOpen = useWorkspaceStore((s) => s.setCreateWorkspaceOpen);
+  const createWorkspace = useWorkspaceStore((s) => s.createWorkspace);
+  const switchWorkspace = useWorkspaceStore((s) => s.switchWorkspace);
   const notes = useWorkspaceStore((s) => s.notes);
   const sidebarCollapsed = useWorkspaceStore((s) => s.sidebarCollapsed);
   const setSidebarCollapsed = useWorkspaceStore((s) => s.setSidebarCollapsed);
@@ -157,8 +170,9 @@ export function WorkspaceShell({
     void hydrate(userId, userEmail, fallbackFullName);
   }, [userId, userEmail, fallbackFullName, hydrate]);
 
-  // Show one-time welcome toast after email OTP verification
+  // Show one-time welcome toast after email OTP verification once user has a workspace
   useEffect(() => {
+    if (!workspaceResolved || workspaces.length === 0) return;
     try {
       if (window.sessionStorage.getItem("pebble_welcome_toast") === "1") {
         window.sessionStorage.removeItem("pebble_welcome_toast");
@@ -167,7 +181,18 @@ export function WorkspaceShell({
     } catch {
       // ignore
     }
-  }, []);
+  }, [workspaceResolved, workspaces.length]);
+
+  // Honor ?workspaceId=... query param when opening from a cross-workspace notification or link
+  useEffect(() => {
+    if (!workspaceResolved || workspaces.length === 0 || typeof window === "undefined") return;
+    const requestedWs = new URLSearchParams(window.location.search).get("workspaceId");
+    if (!requestedWs || requestedWs === activeWorkspaceId) return;
+    if (workspaces.some((w) => w.id === requestedWs)) {
+      window.dispatchEvent(new CustomEvent("pebble:flush-editors"));
+      void switchWorkspace(requestedWs);
+    }
+  }, [workspaceResolved, workspaces, activeWorkspaceId, pathname, switchWorkspace]);
 
   // Auto-sync once every 1 minute when online, plus immediate sync on reconnect & Ctrl/Cmd+K search
   useEffect(() => {
@@ -397,6 +422,54 @@ export function WorkspaceShell({
     router.push(noteHref("new"));
   };
 
+  const switcherOptions = useMemo(
+    () =>
+      workspaces.map((w) => ({
+        id: w.id,
+        name: w.name,
+        type: (w.type === "work" ? "work" : "personal") as WorkspaceType,
+      })),
+    [workspaces]
+  );
+
+  const handleSwitchWorkspace = useCallback(
+    async (targetId: string) => {
+      if (targetId === activeWorkspaceId) return;
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("pebble:flush-editors"));
+      }
+      const switched = await switchWorkspace(targetId);
+      if (!switched) return;
+      if (cleanPath.startsWith("/notes/")) {
+        router.replace("/notes");
+      }
+      toast.success(`Switched to ${switched.name}`);
+    },
+    [activeWorkspaceId, cleanPath, router, switchWorkspace]
+  );
+
+  const handleCreateWorkspace = useCallback(
+    async (name: string, type: WorkspaceType, isOnboarding: boolean) => {
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("pebble:flush-editors"));
+      }
+      const created = await createWorkspace(name, type);
+      if (isOnboarding) {
+        try {
+          window.sessionStorage.removeItem("pebble_welcome_toast");
+        } catch {
+          // ignore
+        }
+        toast.success(`Welcome to Pebble! "${created.name}" is ready.`);
+        router.replace("/home");
+      } else {
+        toast.success(`Created and switched to ${created.name}`);
+        router.push("/home");
+      }
+    },
+    [createWorkspace, router]
+  );
+
   const renderSidebarContent = (collapsed: boolean, onNavigate?: () => void) => (
     <div className="flex h-full flex-col">
       {/* Brand header */}
@@ -441,6 +514,21 @@ export function WorkspaceShell({
           </button>
         </div>
       )}
+
+      {/* Workspace Switcher */}
+      <div className={cn("shrink-0 px-2.5 pt-2.5 pb-1", collapsed && "px-2")}>
+        <WorkspaceSwitcher
+          workspaces={switcherOptions}
+          activeId={activeWorkspaceId}
+          variant={collapsed ? "collapsed" : "sidebar"}
+          onSwitch={(id) => void handleSwitchWorkspace(id)}
+          onCreate={() => {
+            onNavigate?.();
+            setCreateWorkspaceOpen(true);
+          }}
+          onNavigate={onNavigate}
+        />
+      </div>
 
       {/* Primary Nav */}
       <nav className="flex-1 overflow-y-auto px-2.5 py-3 space-y-5" aria-label="Workspace navigation">
@@ -606,6 +694,86 @@ export function WorkspaceShell({
     </div>
   );
 
+  if (!hydrated || !workspaceResolved) {
+    return (
+      <div className="min-h-dvh flex flex-col items-center justify-center bg-canvas gap-4 pt-[var(--pebble-safe-top)] pb-[var(--pebble-safe-bottom)]">
+        <PebbleLogo size={40} showText textClassName="text-[21px]" />
+        <div
+          role="status"
+          aria-label="Opening workspace"
+          className="h-7 w-7 animate-spin rounded-full border-[2.5px] border-brand-tint-mid border-t-brand"
+        />
+      </div>
+    );
+  }
+
+  if (workspaces.length === 0) {
+    const needsOnlineFirstSync = syncStatus !== "synced" && lastSyncedAt === null;
+    if (needsOnlineFirstSync) {
+      return (
+        <>
+          <div className="min-h-dvh bg-canvas px-4 py-8 flex flex-col items-center justify-center pt-[max(2rem,var(--pebble-safe-top))] pb-[max(2rem,var(--pebble-safe-bottom))]">
+            <div className="w-full max-w-[440px] rounded-[24px] border border-hairline bg-surface p-6 sm:p-8 text-center shadow-soft space-y-4">
+              <div className="flex justify-center">
+                <PebbleLogo size={38} />
+              </div>
+              <h1 className="font-heading text-[22px] font-bold text-ink">
+                Connect to load your workspaces
+              </h1>
+              <p className="text-[14px] leading-relaxed text-ink-secondary">
+                We couldn&apos;t reach Pebble yet to check your workspaces. Check your internet connection and try again.
+              </p>
+              <div className="flex flex-col sm:flex-row gap-2.5 pt-2">
+                <button
+                  type="button"
+                  onClick={() => void syncNow()}
+                  className="h-11 flex-1 rounded-[12px] bg-brand font-heading text-[14.5px] font-semibold text-white hover:bg-brand-hover cursor-pointer"
+                >
+                  Retry
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSignOutConfirmOpen(true)}
+                  className="h-11 flex-1 rounded-[12px] border border-hairline bg-surface font-heading text-[14.5px] font-semibold text-ink-secondary hover:bg-subtle cursor-pointer"
+                >
+                  Sign Out
+                </button>
+              </div>
+            </div>
+          </div>
+          <ConfirmDialog
+            open={signOutConfirmOpen}
+            title="Sign out of Pebble?"
+            description="Your local cache on this device will be cleared and your current session will end."
+            confirmLabel="Sign Out"
+            loading={signingOut}
+            onConfirm={() => void handleSignOut()}
+            onCancel={() => setSignOutConfirmOpen(false)}
+          />
+        </>
+      );
+    }
+
+    return (
+      <>
+        <WorkspaceCreateForm
+          count={0}
+          onCreate={(name, type) => handleCreateWorkspace(name, type, true)}
+          onSignOut={() => setSignOutConfirmOpen(true)}
+        />
+        <ConfirmDialog
+          open={signOutConfirmOpen}
+          title="Sign out of Pebble?"
+          description="Your local cache on this device will be cleared and your current session will end."
+          confirmLabel="Sign Out"
+          loading={signingOut}
+          onConfirm={() => void handleSignOut()}
+          onCancel={() => setSignOutConfirmOpen(false)}
+        />
+      </>
+    );
+  }
+
   return (
     <div className="min-h-dvh bg-canvas text-ink flex">
       {/* Desktop Left Sidebar */}
@@ -650,11 +818,22 @@ export function WorkspaceShell({
             </button>
 
             {/* Mobile brand logo */}
-            <div className="md:hidden">
+            <div className="md:hidden shrink-0">
               <PebbleLogo size={26} showText={false} href="/home" />
             </div>
 
-            <h1 className="truncate font-heading text-[16px] sm:text-[17px] font-bold tracking-[-0.015em] text-ink">
+            {/* Mobile / Tablet compact workspace quick switcher */}
+            <div className="lg:hidden shrink-0">
+              <WorkspaceSwitcher
+                workspaces={switcherOptions}
+                activeId={activeWorkspaceId}
+                variant="compact"
+                onSwitch={(id) => void handleSwitchWorkspace(id)}
+                onCreate={() => setCreateWorkspaceOpen(true)}
+              />
+            </div>
+
+            <h1 className="hidden sm:block truncate font-heading text-[16px] sm:text-[17px] font-bold tracking-[-0.015em] text-ink">
               {pageTitle}
             </h1>
           </div>
@@ -838,6 +1017,7 @@ export function WorkspaceShell({
             />
           </div>
           <CommandWorkspace
+            key={activeWorkspaceId ?? "none"}
             layout="rail"
             onClose={() => setCommandPanelMode("closed")}
             onExpand={() => setCommandPanelMode("expanded")}
@@ -856,6 +1036,7 @@ export function WorkspaceShell({
             onClick={(e) => e.stopPropagation()}
           >
             <CommandWorkspace
+              key={activeWorkspaceId ?? "none"}
               layout="expanded"
               embedded
               onClose={() => setCommandPanelMode("closed")}
@@ -874,6 +1055,7 @@ export function WorkspaceShell({
           aria-label="Quick command"
         >
           <CommandWorkspace
+            key={activeWorkspaceId ?? "none"}
             layout="mobile"
             onClose={() => setCommandPanelMode("closed")}
             onNavigateItem={() => setCommandPanelMode("closed")}
@@ -989,6 +1171,20 @@ export function WorkspaceShell({
       <QuickCaptureModal />
       <HelpModal />
       <ReminderEngine />
+      {createWorkspaceOpen && (
+        <div
+          className="fixed inset-0 z-[60] overflow-y-auto bg-canvas"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Create workspace"
+        >
+          <WorkspaceCreateForm
+            count={workspaces.length}
+            onCreate={(name, type) => handleCreateWorkspace(name, type, false)}
+            onCancel={() => setCreateWorkspaceOpen(false)}
+          />
+        </div>
+      )}
       <ConfirmDialog
         open={signOutConfirmOpen}
         title="Sign out of Pebble?"

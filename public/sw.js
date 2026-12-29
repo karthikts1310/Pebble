@@ -1,10 +1,12 @@
-const CACHE_NAME = "pebble-shell-v3";
+const CACHE_NAME = "pebble-shell-v4";
 const STATIC_ASSETS = [
   "/manifest.webmanifest",
   "/favicon.png",
   "/icons/pebble-logo.png",
   "/icons/icon-192x192.png",
   "/icons/icon-512x512.png",
+  "/sounds/fresh.mp3",
+  "/sounds/soft.mp3",
   "/sounds/modern-reminder.mp3",
 ];
 

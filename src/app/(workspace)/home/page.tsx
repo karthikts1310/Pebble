@@ -7,6 +7,7 @@ import {
   AlarmClock,
   ArrowRight,
   Bell,
+  BriefcaseBusiness,
   CalendarDays,
   CheckCircle2,
   CheckSquare,
@@ -18,6 +19,7 @@ import {
   Sparkles,
   Moon,
   Sun,
+  UserRound,
   X,
 } from "lucide-react";
 import { QuickCaptureBar } from "@/components/home/QuickCaptureBar";
@@ -49,11 +51,20 @@ export default function HomeDashboardPage() {
   const profile = useWorkspaceStore((s) => s.profile);
   const userEmail = useWorkspaceStore((s) => s.userEmail);
   const hydrated = useWorkspaceStore((s) => s.hydrated);
+  const workspaces = useWorkspaceStore((s) => s.workspaces);
+  const activeWorkspaceId = useWorkspaceStore((s) => s.activeWorkspaceId);
+  const migrationNoticePending = useWorkspaceStore((s) => s.migrationNoticePending);
+  const dismissMigrationNotice = useWorkspaceStore((s) => s.dismissMigrationNotice);
   const notes = useWorkspaceStore((s) => s.notes);
   const notePages = useWorkspaceStore((s) => s.notePages);
   const todos = useWorkspaceStore((s) => s.todos);
   const alarms = useWorkspaceStore((s) => s.alarms);
   const calendarEvents = useWorkspaceStore((s) => s.calendarEvents);
+
+  const activeWorkspace = useMemo(
+    () => workspaces.find((w) => w.id === activeWorkspaceId) ?? null,
+    [workspaces, activeWorkspaceId]
+  );
 
   const updateProfile = useWorkspaceStore((s) => s.updateProfile);
   const togglePinNote = useWorkspaceStore((s) => s.togglePinNote);
@@ -201,6 +212,34 @@ export default function HomeDashboardPage() {
 
   return (
     <div className="space-y-6">
+      {/* One-time Existing User Workspace Migration Banner */}
+      {migrationNoticePending && (
+        <div className="relative overflow-hidden rounded-[18px] border border-brand-tint-mid bg-surface p-4 sm:p-5 shadow-soft">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="space-y-1">
+              <p className="font-heading text-[14.5px] font-bold text-ink">
+                Your existing Pebble content is now in Personal Workspace
+              </p>
+              <p className="text-[13px] text-ink-secondary">
+                You can rename it, create another workspace (up to 3), and switch between them anytime.
+              </p>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <Link
+                href="/settings#workspaces"
+                onClick={dismissMigrationNotice}
+                className="inline-flex h-8 items-center rounded-[9px] border border-hairline bg-canvas px-3 font-heading text-[12.5px] font-semibold text-ink hover:bg-subtle"
+              >
+                Manage workspaces
+              </Link>
+              <Button size="sm" onClick={dismissMigrationNotice}>
+                Got it
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* One-time Welcome Banner */}
       {profile && !profile.welcome_dismissed && (
         <div className="relative overflow-hidden rounded-[18px] border border-brand-tint-mid bg-surface p-5 sm:p-6 shadow-soft">
@@ -216,7 +255,9 @@ export default function HomeDashboardPage() {
                 Welcome to Pebble!
               </div>
               <p className="font-heading text-[17px] font-bold text-ink">
-                Your personal space for notes, tasks and everyday planning.
+                {activeWorkspace?.type === "work"
+                  ? "Your work space for projects, tasks, meetings and reminders."
+                  : "Your personal space for notes, tasks and everyday planning."}
               </p>
               <p className="text-[13.5px] text-ink-secondary">
                 Try Quick Capture below to add your first note, task, event, or reminder.
@@ -245,6 +286,16 @@ export default function HomeDashboardPage() {
       {/* Greeting Section */}
       <section className="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
         <div>
+          {activeWorkspace && (
+            <div className="mb-1.5 inline-flex items-center gap-1.5 rounded-full bg-selected px-2.5 py-0.5 font-heading text-[11.5px] font-semibold text-brand">
+              {activeWorkspace.type === "work" ? (
+                <BriefcaseBusiness className="h-3 w-3" />
+              ) : (
+                <UserRound className="h-3 w-3" />
+              )}
+              <span>{activeWorkspace.name}</span>
+            </div>
+          )}
           <h2 className="font-heading text-[26px] sm:text-[30px] font-bold tracking-[-0.025em] text-ink leading-tight">
             {greeting}, {firstName}!
           </h2>

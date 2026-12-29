@@ -40,6 +40,18 @@ export const CommandRequestSchema = z.object({
   timezone: z.string().max(100).default("UTC"),
   nowIso: z.string().max(64),
   todayYmd: z.string().max(16),
+  workspaceId: z.string().max(64).optional(),
+  workspaceName: z.string().max(60).optional(),
+  workspaceType: z.enum(["personal", "work"]).optional(),
+  otherWorkspaces: z
+    .array(
+      z.object({
+        name: z.string().max(60),
+        type: z.enum(["personal", "work"]),
+      })
+    )
+    .max(3)
+    .optional(),
   history: z.array(CompactTurnSchema).max(8).default([]),
   lastItems: z.array(WorkingSetItemSchema).max(8).default([]),
   candidates: z.array(WorkingSetItemSchema).max(8).default([]),
@@ -144,7 +156,7 @@ export const ParsedActionSchema = z.discriminatedUnion("action", [
     timeOfDayHm: z.string().min(4),
     oneTimeDateYmd: z.string().nullable().optional(),
     rrule: z.string().nullable().optional(),
-    soundPreset: z.enum(["chime", "pulse", "bell", "vibrate"]).optional(),
+    soundPreset: z.enum(["fresh", "soft", "chime", "pulse", "bell", "vibrate"]).optional(),
   }),
   z.object({
     action: z.literal("update_alarm"),

@@ -2,13 +2,14 @@
 
 import { App as CapacitorApp } from "@capacitor/app";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AlarmClock, BellOff, CalendarDays, Check, Clock, Repeat } from "lucide-react";
+import { AlarmClock, BellOff, BriefcaseBusiness, CalendarDays, Check, Clock, Repeat, UserRound } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/Button";
 import {
   ALARM_RING_DURATION_MS,
   DEFAULT_ALARM_SOUND_PRESET,
   MAX_ALARM_RETRIES,
+  MP3_SOUND_SOURCES,
   playAlarmSoundPulse,
   stopAlarmSound,
   triggerAlarmVibration,
@@ -36,9 +37,10 @@ function computeSnoozeIso(mins: number): string {
 
 export function ReminderEngine() {
   const hydrated = useWorkspaceStore((s) => s.hydrated);
-  const todos = useWorkspaceStore((s) => s.todos);
-  const alarms = useWorkspaceStore((s) => s.alarms);
-  const calendarEvents = useWorkspaceStore((s) => s.calendarEvents);
+  const workspaces = useWorkspaceStore((s) => s.workspaces);
+  const todos = useWorkspaceStore((s) => s.allReminderTodos);
+  const alarms = useWorkspaceStore((s) => s.allAlarms);
+  const calendarEvents = useWorkspaceStore((s) => s.allReminderEvents);
   const profile = useWorkspaceStore((s) => s.profile);
 
   const updateTodo = useWorkspaceStore((s) => s.updateTodo);
@@ -97,7 +99,7 @@ export function ReminderEngine() {
   const reconcileNativeActions = useCallback(async () => {
     if (!hydrated || !nativeAndroid) return;
     const pending = await consumeNativePendingActions();
-    const currentAlarms = useWorkspaceStore.getState().alarms;
+    const currentAlarms = useWorkspaceStore.getState().allAlarms;
     for (const act of pending) {
       const target = currentAlarms.find((a) => a.id === act.alarmId);
       if (!target || !target.is_active) continue;
@@ -128,12 +130,17 @@ export function ReminderEngine() {
   // Keep Android native AlarmManager synced whenever alarms or audio preferences change
   useEffect(() => {
     if (!hydrated || !nativeAndroid) return;
+    const workspaceNames: Record<string, string> = {};
+    for (const ws of workspaces) {
+      workspaceNames[ws.id] = ws.name;
+    }
     void syncNativeAlarms(alarms, {
       timeFormat,
       soundEnabled,
       vibrationEnabled,
+      workspaceNames,
     });
-  }, [hydrated, nativeAndroid, alarms, timeFormat, soundEnabled, vibrationEnabled]);
+  }, [hydrated, nativeAndroid, alarms, workspaces, timeFormat, soundEnabled, vibrationEnabled]);
 
   // Silently ensure Web Push subscription stays registered when already permitted (Web only)
   useEffect(() => {
@@ -169,13 +176,14 @@ export function ReminderEngine() {
 
       const preset = (alarm.sound_preset as SoundPreset) || DEFAULT_ALARM_SOUND_PRESET;
       const clockLabel = formatTimeOfDay(alarm.time_of_day, timeFormat);
+      const wsName = workspaces.find((w) => w.id === alarm.workspace_id)?.name;
 
       // Native Android plays its own native audio & posts its own notification via AlarmManager
       if (!nativeAndroid) {
         void showLocalNotification({
           title: `Alarm: ${alarm.title}`,
-          body: `${clockLabel} · ${describeRrule(alarm.rrule)}`,
-          url: "/alarms",
+          body: `${wsName ? `${wsName} · ` : ""}${clockLabel} · ${describeRrule(alarm.rrule)}`,
+          url: `/alarms?workspaceId=${encodeURIComponent(alarm.workspace_id)}&alarmId=${encodeURIComponent(alarm.id)}`,
           requireInteraction: true,
           tag: `pebble-alarm-${alarm.id}`,
         });
@@ -210,12 +218,13 @@ export function ReminderEngine() {
         todo.due_at && todo.has_time
           ? `Due at ${formatTimeByPref(todo.due_at, timeFormat, tz)}`
           : "Scheduled reminder";
+      const wsName = workspaces.find((w) => w.id === todo.workspace_id)?.name;
 
       if (!nativeAndroid) {
         void showLocalNotification({
           title: todo.reminder_type === "alarm" ? `Alarm: ${todo.title}` : todo.title,
-          body: todo.details ? `${dueClock} · ${todo.details}` : dueClock,
-          url: "/todos",
+          body: `${wsName ? `${wsName} · ` : ""}${todo.details ? `${dueClock} · ${todo.details}` : dueClock}`,
+          url: `/todos?workspaceId=${encodeURIComponent(todo.workspace_id)}&todoId=${encodeURIComponent(todo.id)}`,
           requireInteraction: todo.reminder_type === "alarm",
           tag: `pebble-todo-${todo.id}`,
         });
@@ -230,7 +239,7 @@ export function ReminderEngine() {
       } else {
         if (soundEnabled) playAlarmSoundPulse("chime");
         toast.info(`Reminder: ${todo.title}`, {
-          description: dueClock,
+          description: `${wsName ? `${wsName} · ` : ""}${dueClock}`,
           action: {
             label: "Complete",
             onClick: () => {
@@ -265,12 +274,13 @@ export function ReminderEngine() {
         ? "All-day event"
         : `Starts at ${formatTimeByPref(evt.start_at, timeFormat, tz)}`;
       const evtDateKey = getLocalDateKey(new Date(evt.start_at), tz);
-      const evtUrl = `/calendar?date=${evtDateKey}&eventId=${encodeURIComponent(evt.id)}`;
+      const evtUrl = `/calendar?workspaceId=${encodeURIComponent(evt.workspace_id)}&date=${evtDateKey}&eventId=${encodeURIComponent(evt.id)}`;
+      const wsName = workspaces.find((w) => w.id === evt.workspace_id)?.name;
 
       if (!nativeAndroid) {
         void showLocalNotification({
           title: evt.reminder_type === "alarm" ? `Event Alarm: ${evt.title}` : evt.title,
-          body: evt.description ? `${evtClock} · ${evt.description}` : evtClock,
+          body: `${wsName ? `${wsName} · ` : ""}${evt.description ? `${evtClock} · ${evt.description}` : evtClock}`,
           url: evtUrl,
           requireInteraction: evt.reminder_type === "alarm",
           tag: `pebble-event-${evt.id}`,
@@ -286,13 +296,14 @@ export function ReminderEngine() {
       } else {
         if (soundEnabled) playAlarmSoundPulse("chime");
         toast.info(`Event Reminder: ${evt.title}`, {
-          description: evtClock,
+          description: `${wsName ? `${wsName} · ` : ""}${evtClock}`,
         });
       }
     }
   }, [
     hydrated,
     nativeAndroid,
+    workspaces,
     alarms,
     todos,
     calendarEvents,
@@ -326,15 +337,16 @@ export function ReminderEngine() {
     if (!ringingAlarm) return;
     const activeAlarm = ringingAlarm;
     const preset = (activeAlarm.sound_preset as SoundPreset) || DEFAULT_ALARM_SOUND_PRESET;
+    const isMp3 = Boolean(MP3_SOUND_SOURCES[preset]);
 
     if (!nativeAndroid && soundEnabled) {
-      playAlarmSoundPulse(preset, { loop: preset === "pulse" });
+      playAlarmSoundPulse(preset, { loop: isMp3 });
     }
 
     const pulseInterval = nativeAndroid
       ? null
       : setInterval(() => {
-          if (soundEnabled && preset !== "pulse") playAlarmSoundPulse(preset);
+          if (soundEnabled && !isMp3) playAlarmSoundPulse(preset);
           if (vibrationEnabled) triggerAlarmVibration(preset);
         }, 2800);
 
@@ -373,6 +385,7 @@ export function ReminderEngine() {
 
   // Standalone Alarm Ringing Modal
   if (ringingAlarm) {
+    const alarmWorkspace = workspaces.find((w) => w.id === ringingAlarm.workspace_id);
     const snoozeMins = ringingAlarm.snooze_minutes || 10;
     const retryBadge =
       (ringingAlarm.retry_count ?? 0) > 0
@@ -395,6 +408,16 @@ export function ReminderEngine() {
           </div>
 
           <div className="space-y-1.5">
+            {alarmWorkspace && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-selected px-2.5 py-0.5 font-heading text-[11px] font-semibold text-brand">
+                {alarmWorkspace.type === "work" ? (
+                  <BriefcaseBusiness className="h-3 w-3" />
+                ) : (
+                  <UserRound className="h-3 w-3" />
+                )}
+                {alarmWorkspace.name}
+              </span>
+            )}
             <p className="font-heading text-[11.5px] font-bold uppercase tracking-wider text-brand">
               {retryBadge}Alarm Ringing · {remainingSecs}s
             </p>
@@ -468,6 +491,7 @@ export function ReminderEngine() {
 
   // Event Alarm Ringing Modal
   if (!ringingTodo && ringingEvent) {
+    const eventWorkspace = workspaces.find((w) => w.id === ringingEvent.workspace_id);
     const handleEventSnooze = (mins: number) => {
       updateEvent(ringingEvent.id, {
         next_notify_at: computeSnoozeIso(mins),
@@ -490,6 +514,16 @@ export function ReminderEngine() {
           </div>
 
           <div className="space-y-1.5">
+            {eventWorkspace && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-selected px-2.5 py-0.5 font-heading text-[11px] font-semibold text-brand">
+                {eventWorkspace.type === "work" ? (
+                  <BriefcaseBusiness className="h-3 w-3" />
+                ) : (
+                  <UserRound className="h-3 w-3" />
+                )}
+                {eventWorkspace.name}
+              </span>
+            )}
             <p className="font-heading text-[11.5px] font-bold uppercase tracking-wider text-brand">
               Event Reminder
             </p>
@@ -526,6 +560,8 @@ export function ReminderEngine() {
   // Task Alarm Ringing Modal
   if (!ringingTodo) return null;
 
+  const todoWorkspace = workspaces.find((w) => w.id === ringingTodo.workspace_id);
+
   const handleTodoSnooze = (mins: number) => {
     const snoozeIso = computeSnoozeIso(mins);
     updateTodo(ringingTodo.id, {
@@ -559,6 +595,16 @@ export function ReminderEngine() {
         </div>
 
         <div className="space-y-1.5">
+          {todoWorkspace && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-selected px-2.5 py-0.5 font-heading text-[11px] font-semibold text-brand">
+              {todoWorkspace.type === "work" ? (
+                <BriefcaseBusiness className="h-3 w-3" />
+              ) : (
+                <UserRound className="h-3 w-3" />
+              )}
+              {todoWorkspace.name}
+            </span>
+          )}
           <p className="font-heading text-[11.5px] font-bold uppercase tracking-wider text-brand">
             Task Alarm
           </p>

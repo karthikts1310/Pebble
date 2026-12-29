@@ -65,6 +65,7 @@ const FILTER_TABS: Array<{ id: AlarmFilterKey; label: string }> = [
 function AlarmsPageInner() {
   const searchParams = useSearchParams();
   const userId = useWorkspaceStore((s) => s.userId);
+  const activeWorkspaceId = useWorkspaceStore((s) => s.activeWorkspaceId);
   const hydrated = useWorkspaceStore((s) => s.hydrated);
   const urlAlarmId = searchParams.get("alarmId") ?? undefined;
 
@@ -80,8 +81,9 @@ function AlarmsPageInner() {
 
   return (
     <AlarmsView
-      key={`${userId ?? "anon"}:${urlAlarmId ?? ""}`}
+      key={`${userId ?? "anon"}:${activeWorkspaceId ?? "none"}:${urlAlarmId ?? ""}`}
       userId={userId}
+      workspaceId={activeWorkspaceId}
       initialAlarmId={urlAlarmId}
     />
   );
@@ -105,9 +107,11 @@ export default function AlarmsPage() {
 
 function AlarmsView({
   userId,
+  workspaceId,
   initialAlarmId,
 }: {
   userId: string | null;
+  workspaceId: string | null;
   initialAlarmId?: string;
 }) {
   const alarms = useWorkspaceStore((s) => s.alarms);
@@ -125,7 +129,7 @@ function AlarmsView({
   );
 
   const [prefs, setPrefs] = useState(() => {
-    const loaded = loadAlarmsPrefs(userId);
+    const loaded = loadAlarmsPrefs(userId, workspaceId);
     return initialMatchedAlarm ? { ...loaded, filter: "all" as AlarmFilterKey } : loaded;
   });
   const [query, setQuery] = useState("");
@@ -170,7 +174,7 @@ function AlarmsView({
   const updateFilter = (filter: AlarmFilterKey) => {
     const next = { ...prefs, filter };
     setPrefs(next);
-    saveAlarmsPrefs(userId, next);
+    saveAlarmsPrefs(userId, next, workspaceId);
   };
 
   const counts = useMemo<Record<AlarmFilterKey, number>>(() => {
@@ -250,7 +254,7 @@ function AlarmsView({
   };
 
   const getSoundLabel = (preset: string) =>
-    ALARM_SOUND_PRESETS.find((p) => p.id === preset)?.label ?? "Modern Reminder";
+    ALARM_SOUND_PRESETS.find((p) => p.id === preset)?.label ?? "Fresh";
 
   return (
     <div className="mx-auto max-w-3xl space-y-5">

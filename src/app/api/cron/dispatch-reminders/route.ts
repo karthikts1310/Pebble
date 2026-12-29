@@ -124,10 +124,19 @@ async function handleDispatch(request: Request) {
     ])
   );
 
-  const [{ data: subs }, { data: profiles }] = await Promise.all([
+  const [{ data: subs }, { data: profiles }, { data: workspaceRows }] = await Promise.all([
     admin.from("push_subscriptions").select("*").in("user_id", userIds),
     admin.from("profiles").select("id, time_format, timezone").in("id", userIds),
+    admin
+      .from("workspaces")
+      .select("id, name, deleted_at")
+      .in("user_id", userIds),
   ]);
+
+  const workspaceMap = new Map<string, { name: string; deletedAt: string | null }>();
+  for (const ws of workspaceRows ?? []) {
+    workspaceMap.set(ws.id, { name: ws.name, deletedAt: ws.deleted_at });
+  }
 
   const subsByUser = new Map<string, PushSubscriptionRow[]>();
   for (const sub of (subs ?? []) as PushSubscriptionRow[]) {
@@ -155,6 +164,9 @@ async function handleDispatch(request: Request) {
 
   // 1. Dispatch due alarms & advance/retry state
   for (const alarm of alarmRows) {
+    const wsInfo = workspaceMap.get(alarm.workspace_id);
+    if (wsInfo?.deletedAt) continue;
+
     const triggerMs = alarm.next_trigger_at
       ? new Date(alarm.next_trigger_at).getTime()
       : nowMs;
@@ -176,8 +188,8 @@ async function handleDispatch(request: Request) {
             retryCount > 0
               ? `Missed Alarm (${retryCount}/${MAX_ALARM_RETRIES}): ${alarm.title}`
               : `Alarm: ${alarm.title}`,
-          body: `${clock} · ${describeRrule(alarm.rrule)}`,
-          url: "/alarms",
+          body: `${wsInfo?.name ? `${wsInfo.name} · ` : ""}${clock} · ${describeRrule(alarm.rrule)}`,
+          url: `/alarms?workspaceId=${encodeURIComponent(alarm.workspace_id)}&alarmId=${encodeURIComponent(alarm.id)}`,
           tag: `pebble-alarm-${alarm.id}`,
           renotify: true,
           requireInteraction: true,
@@ -216,6 +228,9 @@ async function handleDispatch(request: Request) {
 
   // 2. Dispatch due To-Do reminders & mark notified_at
   for (const todo of todoRows) {
+    const wsInfo = workspaceMap.get(todo.workspace_id);
+    if (wsInfo?.deletedAt) continue;
+
     const notifyMs = todo.next_notify_at
       ? new Date(todo.next_notify_at).getTime()
       : nowMs;
@@ -237,8 +252,8 @@ async function handleDispatch(request: Request) {
           todoId: todo.id,
           title:
             todo.reminder_type === "alarm" ? `Task Alarm: ${todo.title}` : todo.title,
-          body: todo.details ? `${dueClock} · ${todo.details}` : dueClock,
-          url: "/todos",
+          body: `${wsInfo?.name ? `${wsInfo.name} · ` : ""}${todo.details ? `${dueClock} · ${todo.details}` : dueClock}`,
+          url: `/todos?workspaceId=${encodeURIComponent(todo.workspace_id)}&todoId=${encodeURIComponent(todo.id)}`,
           tag: `pebble-todo-${todo.id}`,
           renotify: todo.reminder_type === "alarm",
           requireInteraction: todo.reminder_type === "alarm",
@@ -254,6 +269,9 @@ async function handleDispatch(request: Request) {
 
   // 3. Dispatch due Calendar Event reminders & mark notified_at
   for (const evt of eventRows) {
+    const wsInfo = workspaceMap.get(evt.workspace_id);
+    if (wsInfo?.deletedAt) continue;
+
     const notifyMs = evt.next_notify_at
       ? new Date(evt.next_notify_at).getTime()
       : nowMs;
@@ -275,8 +293,8 @@ async function handleDispatch(request: Request) {
           todoId: evt.id,
           title:
             evt.reminder_type === "alarm" ? `Event Alarm: ${evt.title}` : evt.title,
-          body: evt.description ? `${startClock} · ${evt.description}` : startClock,
-          url: `/calendar?date=${dateKey}&eventId=${encodeURIComponent(evt.id)}`,
+          body: `${wsInfo?.name ? `${wsInfo.name} · ` : ""}${evt.description ? `${startClock} · ${evt.description}` : startClock}`,
+          url: `/calendar?workspaceId=${encodeURIComponent(evt.workspace_id)}&date=${dateKey}&eventId=${encodeURIComponent(evt.id)}`,
           tag: `pebble-event-${evt.id}`,
           renotify: evt.reminder_type === "alarm",
           requireInteraction: evt.reminder_type === "alarm",

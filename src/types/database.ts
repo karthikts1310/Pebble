@@ -6,12 +6,44 @@ export type Json =
   | { [key: string]: Json | undefined }
   | Json[];
 
+export type WorkspaceType = "personal" | "work";
+
 export type Database = {
   __InternalSupabase: {
     PostgrestVersion: "17.2";
   };
   public: {
     Tables: {
+      workspaces: {
+        Row: {
+          created_at: string;
+          deleted_at: string | null;
+          id: string;
+          name: string;
+          type: string;
+          updated_at: string;
+          user_id: string;
+        };
+        Insert: {
+          created_at?: string;
+          deleted_at?: string | null;
+          id?: string;
+          name: string;
+          type: string;
+          updated_at?: string;
+          user_id: string;
+        };
+        Update: {
+          created_at?: string;
+          deleted_at?: string | null;
+          id?: string;
+          name?: string;
+          type?: string;
+          updated_at?: string;
+          user_id?: string;
+        };
+        Relationships: [];
+      };
       alarms: {
         Row: {
           created_at: string;
@@ -30,6 +62,7 @@ export type Database = {
           title: string;
           updated_at: string;
           user_id: string;
+          workspace_id: string;
         };
         Insert: {
           created_at?: string;
@@ -48,6 +81,7 @@ export type Database = {
           title: string;
           updated_at?: string;
           user_id: string;
+          workspace_id: string;
         };
         Update: {
           created_at?: string;
@@ -66,8 +100,17 @@ export type Database = {
           title?: string;
           updated_at?: string;
           user_id?: string;
+          workspace_id?: string;
         };
-        Relationships: [];
+        Relationships: [
+          {
+            foreignKeyName: "alarms_workspace_id_fkey";
+            columns: ["workspace_id"];
+            isOneToOne: false;
+            referencedRelation: "workspaces";
+            referencedColumns: ["id"];
+          },
+        ];
       };
       calendar_events: {
         Row: {
@@ -86,6 +129,7 @@ export type Database = {
           title: string;
           updated_at: string;
           user_id: string;
+          workspace_id: string;
         };
         Insert: {
           all_day?: boolean;
@@ -103,6 +147,7 @@ export type Database = {
           title: string;
           updated_at?: string;
           user_id: string;
+          workspace_id: string;
         };
         Update: {
           all_day?: boolean;
@@ -120,8 +165,17 @@ export type Database = {
           title?: string;
           updated_at?: string;
           user_id?: string;
+          workspace_id?: string;
         };
-        Relationships: [];
+        Relationships: [
+          {
+            foreignKeyName: "calendar_events_workspace_id_fkey";
+            columns: ["workspace_id"];
+            isOneToOne: false;
+            referencedRelation: "workspaces";
+            referencedColumns: ["id"];
+          },
+        ];
       };
       note_pages: {
         Row: {
@@ -135,6 +189,7 @@ export type Database = {
           title: string;
           updated_at: string;
           user_id: string;
+          workspace_id: string;
         };
         Insert: {
           content_json?: NonNullable<Json>;
@@ -147,6 +202,7 @@ export type Database = {
           title?: string;
           updated_at?: string;
           user_id: string;
+          workspace_id: string;
         };
         Update: {
           content_json?: NonNullable<Json>;
@@ -159,6 +215,7 @@ export type Database = {
           title?: string;
           updated_at?: string;
           user_id?: string;
+          workspace_id?: string;
         };
         Relationships: [
           {
@@ -166,6 +223,13 @@ export type Database = {
             columns: ["note_id"];
             isOneToOne: false;
             referencedRelation: "notes";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "note_pages_workspace_id_fkey";
+            columns: ["workspace_id"];
+            isOneToOne: false;
+            referencedRelation: "workspaces";
             referencedColumns: ["id"];
           },
         ];
@@ -182,6 +246,7 @@ export type Database = {
           title: string;
           updated_at: string;
           user_id: string;
+          workspace_id: string;
         };
         Insert: {
           color?: string;
@@ -194,6 +259,7 @@ export type Database = {
           title?: string;
           updated_at?: string;
           user_id: string;
+          workspace_id: string;
         };
         Update: {
           color?: string;
@@ -206,8 +272,17 @@ export type Database = {
           title?: string;
           updated_at?: string;
           user_id?: string;
+          workspace_id?: string;
         };
-        Relationships: [];
+        Relationships: [
+          {
+            foreignKeyName: "notes_workspace_id_fkey";
+            columns: ["workspace_id"];
+            isOneToOne: false;
+            referencedRelation: "workspaces";
+            referencedColumns: ["id"];
+          },
+        ];
       };
       profiles: {
         Row: {
@@ -291,6 +366,7 @@ export type Database = {
           sort_order: number;
           updated_at: string;
           user_id: string;
+          workspace_id: string;
         };
         Insert: {
           color?: string;
@@ -301,6 +377,7 @@ export type Database = {
           sort_order?: number;
           updated_at?: string;
           user_id: string;
+          workspace_id: string;
         };
         Update: {
           color?: string;
@@ -311,8 +388,17 @@ export type Database = {
           sort_order?: number;
           updated_at?: string;
           user_id?: string;
+          workspace_id?: string;
         };
-        Relationships: [];
+        Relationships: [
+          {
+            foreignKeyName: "todo_groups_workspace_id_fkey";
+            columns: ["workspace_id"];
+            isOneToOne: false;
+            referencedRelation: "workspaces";
+            referencedColumns: ["id"];
+          },
+        ];
       };
       todos: {
         Row: {
@@ -336,6 +422,7 @@ export type Database = {
           title: string;
           updated_at: string;
           user_id: string;
+          workspace_id: string;
         };
         Insert: {
           completed_at?: string | null;
@@ -358,6 +445,7 @@ export type Database = {
           title: string;
           updated_at?: string;
           user_id: string;
+          workspace_id: string;
         };
         Update: {
           completed_at?: string | null;
@@ -380,6 +468,7 @@ export type Database = {
           title?: string;
           updated_at?: string;
           user_id?: string;
+          workspace_id?: string;
         };
         Relationships: [
           {
@@ -394,6 +483,13 @@ export type Database = {
             columns: ["note_page_id"];
             isOneToOne: false;
             referencedRelation: "note_pages";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "todos_workspace_id_fkey";
+            columns: ["workspace_id"];
+            isOneToOne: false;
+            referencedRelation: "workspaces";
             referencedColumns: ["id"];
           },
         ];
@@ -421,6 +517,7 @@ export type TableInsert<T extends keyof Database["public"]["Tables"]> =
 export type TableUpdate<T extends keyof Database["public"]["Tables"]> =
   Database["public"]["Tables"][T]["Update"];
 
+export type Workspace = Tables<"workspaces">;
 export type Profile = Tables<"profiles">;
 export type Note = Tables<"notes">;
 export type NotePage = Tables<"note_pages">;
@@ -433,4 +530,4 @@ export type PushSubscriptionRow = Tables<"push_subscriptions">;
 export type DateFormatOption = "MMM D, YYYY" | "DD/MM/YYYY" | "MM/DD/YYYY" | "YYYY-MM-DD";
 export type TimeFormatOption = "12h" | "24h";
 export type ReminderType = "none" | "push" | "alarm";
-export type SoundPreset = "chime" | "pulse" | "bell" | "vibrate";
+export type SoundPreset = "fresh" | "soft" | "pulse" | "chime" | "bell" | "vibrate";

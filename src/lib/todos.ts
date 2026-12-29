@@ -74,10 +74,16 @@ export const DEFAULT_NOTES_PREFS: NotesPagePrefs = {
   view: "grid",
 };
 
-export function loadTodosPrefs(userId: string | null): TodosPagePrefs {
+export function loadTodosPrefs(
+  userId: string | null,
+  workspaceId?: string | null
+): TodosPagePrefs {
   if (typeof window === "undefined" || !userId) return DEFAULT_TODOS_PREFS;
   try {
-    const raw = window.localStorage.getItem(`pebble_todos_prefs:${userId}`);
+    const raw =
+      (workspaceId
+        ? window.localStorage.getItem(`pebble_todos_prefs:${userId}:${workspaceId}`)
+        : null) ?? window.localStorage.getItem(`pebble_todos_prefs:${userId}`);
     if (!raw) return DEFAULT_TODOS_PREFS;
     const parsed = JSON.parse(raw) as Partial<TodosPagePrefs>;
     return {
@@ -95,22 +101,32 @@ export function loadTodosPrefs(userId: string | null): TodosPagePrefs {
   }
 }
 
-export function saveTodosPrefs(userId: string | null, prefs: TodosPagePrefs) {
+export function saveTodosPrefs(
+  userId: string | null,
+  prefs: TodosPagePrefs,
+  workspaceId?: string | null
+) {
   if (typeof window === "undefined" || !userId) return;
   try {
-    window.localStorage.setItem(
-      `pebble_todos_prefs:${userId}`,
-      JSON.stringify(prefs)
-    );
+    const key = workspaceId
+      ? `pebble_todos_prefs:${userId}:${workspaceId}`
+      : `pebble_todos_prefs:${userId}`;
+    window.localStorage.setItem(key, JSON.stringify(prefs));
   } catch {
     // ignore storage errors
   }
 }
 
-export function loadNotesPrefs(userId: string | null): NotesPagePrefs {
+export function loadNotesPrefs(
+  userId: string | null,
+  workspaceId?: string | null
+): NotesPagePrefs {
   if (typeof window === "undefined" || !userId) return DEFAULT_NOTES_PREFS;
   try {
-    const raw = window.localStorage.getItem(`pebble_notes_prefs:${userId}`);
+    const raw =
+      (workspaceId
+        ? window.localStorage.getItem(`pebble_notes_prefs:${userId}:${workspaceId}`)
+        : null) ?? window.localStorage.getItem(`pebble_notes_prefs:${userId}`);
     if (!raw) return DEFAULT_NOTES_PREFS;
     const parsed = JSON.parse(raw) as Partial<NotesPagePrefs>;
     return {
@@ -125,13 +141,17 @@ export function loadNotesPrefs(userId: string | null): NotesPagePrefs {
   }
 }
 
-export function saveNotesPrefs(userId: string | null, prefs: NotesPagePrefs) {
+export function saveNotesPrefs(
+  userId: string | null,
+  prefs: NotesPagePrefs,
+  workspaceId?: string | null
+) {
   if (typeof window === "undefined" || !userId) return;
   try {
-    window.localStorage.setItem(
-      `pebble_notes_prefs:${userId}`,
-      JSON.stringify(prefs)
-    );
+    const key = workspaceId
+      ? `pebble_notes_prefs:${userId}:${workspaceId}`
+      : `pebble_notes_prefs:${userId}`;
+    window.localStorage.setItem(key, JSON.stringify(prefs));
   } catch {
     // ignore storage errors
   }

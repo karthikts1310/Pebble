@@ -8,9 +8,14 @@ import {
   MAX_ALARM_RETRIES,
   normalizeTimeOfDay,
 } from "@/lib/alarms";
-import { enqueueUpsert, getLocalDb } from "@/lib/db/dexie";
+import {
+  deleteWorkspaceLocalRecords,
+  enqueueUpsert,
+  getLocalDb,
+} from "@/lib/db/dexie";
 import { syncTaskItemsInTiptapJson } from "@/lib/notes";
 import { closeAlarmNotification, closeTaskNotification } from "@/lib/push";
+import { createClient } from "@/lib/supabase/client";
 import { runSyncCycle } from "@/lib/sync/engine";
 import { generateId, getBrowserTimezone, NOTE_COLORS } from "@/lib/utils";
 import {
@@ -31,6 +36,8 @@ import type {
   SoundPreset,
   Todo,
   TodoGroup,
+  Workspace,
+  WorkspaceType,
 } from "@/types/database";
 
 export type SyncStatus = "idle" | "syncing" | "synced" | "offline" | "error";
@@ -45,6 +52,7 @@ interface CreateNoteInput {
   pageTitle?: string;
   bodyText?: string;
   contentJson?: NonNullable<Json>;
+  workspaceId?: string;
 }
 
 interface CreateTodoInput {
@@ -59,6 +67,7 @@ interface CreateTodoInput {
   rrule?: string | null;
   reminderType?: ReminderType;
   reminderOffsetMins?: number;
+  workspaceId?: string;
 }
 
 interface CreateEventInput {
@@ -70,6 +79,7 @@ interface CreateEventInput {
   color?: string;
   reminderType?: ReminderType;
   reminderOffsetMins?: number;
+  workspaceId?: string;
 }
 
 interface CreateAlarmInput {
@@ -82,18 +92,29 @@ interface CreateAlarmInput {
   snoozeMinutes?: number;
   repeatIntervalMins?: number;
   isActive?: boolean;
+  workspaceId?: string;
 }
 
 interface WorkspaceState {
   userId: string | null;
   userEmail: string | null;
   profile: Profile | null;
+  workspaces: Workspace[];
+  activeWorkspaceId: string | null;
+  workspaceResolved: boolean;
+  createWorkspaceOpen: boolean;
+  migrationNoticePending: boolean;
+
   notes: Note[];
   notePages: NotePage[];
   todoGroups: TodoGroup[];
   todos: Todo[];
   alarms: Alarm[];
   calendarEvents: CalendarEvent[];
+
+  allAlarms: Alarm[];
+  allReminderTodos: Todo[];
+  allReminderEvents: CalendarEvent[];
 
   hydrated: boolean;
   syncStatus: SyncStatus;
@@ -117,11 +138,21 @@ interface WorkspaceState {
   setHelpOpen: (v: boolean) => void;
   setCommandPanelMode: (mode: CommandPanelMode) => void;
   toggleCommandPanel: () => void;
+  setCreateWorkspaceOpen: (v: boolean) => void;
+  dismissMigrationNotice: () => void;
 
   hydrate: (userId: string, email: string | null, fallbackFullName?: string) => Promise<void>;
   syncNow: () => Promise<void>;
   flushSyncNow: () => Promise<void>;
   resetWorkspace: () => void;
+
+  createWorkspace: (name: string, type: WorkspaceType) => Promise<Workspace>;
+  updateWorkspace: (
+    id: string,
+    patch: Partial<Pick<Workspace, "name" | "type">>
+  ) => Promise<void>;
+  deleteWorkspace: (id: string) => Promise<void>;
+  switchWorkspace: (workspaceId: string) => Promise<Workspace | null>;
 
   updateProfile: (patch: Partial<Omit<Profile, "id" | "created_at">>) => Promise<void>;
 
@@ -130,13 +161,19 @@ interface WorkspaceState {
   togglePinNote: (id: string) => void;
   deleteNote: (id: string) => void;
   createNotePage: (noteId: string, title?: string) => NotePage | null;
-  updateNotePage: (pageId: string, patch: Partial<Pick<NotePage, "title" | "content_text" | "content_json" | "sort_order">>) => void;
+  updateNotePage: (
+    pageId: string,
+    patch: Partial<Pick<NotePage, "title" | "content_text" | "content_json" | "sort_order">>
+  ) => void;
   reorderNotePages: (noteId: string, orderedPageIds: string[]) => void;
   deleteNotePage: (pageId: string) => void;
   duplicateNotePage: (pageId: string) => NotePage | null;
 
   createTodoGroup: (name: string, color?: string) => TodoGroup | null;
-  updateTodoGroup: (id: string, patch: Partial<Pick<TodoGroup, "name" | "color" | "sort_order">>) => void;
+  updateTodoGroup: (
+    id: string,
+    patch: Partial<Pick<TodoGroup, "name" | "color" | "sort_order">>
+  ) => void;
   deleteTodoGroup: (id: string) => void;
 
   createTodo: (input: CreateTodoInput) => Todo | null;
@@ -147,7 +184,10 @@ interface WorkspaceState {
   clearCompletedTodos: () => number;
 
   createEvent: (input: CreateEventInput) => CalendarEvent | null;
-  updateEvent: (id: string, patch: Partial<Omit<CalendarEvent, "id" | "user_id" | "created_at">>) => void;
+  updateEvent: (
+    id: string,
+    patch: Partial<Omit<CalendarEvent, "id" | "user_id" | "created_at">>
+  ) => void;
   deleteEvent: (id: string) => void;
 
   createAlarm: (input: CreateAlarmInput) => Alarm | null;
@@ -167,8 +207,6 @@ interface WorkspaceState {
 
 let syncTimer: ReturnType<typeof setTimeout> | null = null;
 
-// Regular edits persist locally right away and sync automatically every 1 minute
-// (driven by the WorkspaceShell interval). Manual Save / Sync Now calls flushSyncNow().
 function scheduleSync(_get: () => WorkspaceState) {
   void _get;
 }
@@ -221,16 +259,151 @@ function filterActive<T extends { deleted_at: string | null }>(rows: T[]): T[] {
   return rows.filter((row) => !row.deleted_at);
 }
 
+function saveActiveWorkspacePref(userId: string, workspaceId: string) {
+  if (typeof window !== "undefined") {
+    try {
+      window.localStorage.setItem(`pebble_active_workspace:${userId}`, workspaceId);
+    } catch {
+      // ignore storage errors
+    }
+  }
+  const db = getLocalDb();
+  void db.meta.put({ key: `active_workspace:${userId}`, value: workspaceId });
+}
+
+async function readActiveWorkspacePref(userId: string): Promise<string | null> {
+  if (typeof window !== "undefined") {
+    try {
+      const local = window.localStorage.getItem(`pebble_active_workspace:${userId}`);
+      if (local) return local;
+    } catch {
+      // ignore storage errors
+    }
+  }
+  const db = getLocalDb();
+  const meta = await db.meta.get(`active_workspace:${userId}`);
+  return meta?.value ?? null;
+}
+
+async function loadCrossWorkspaceReminders(userId: string, activeWorkspaceIds: Set<string>) {
+  const db = getLocalDb();
+  const [rawAlarms, rawTodos, rawEvents] = await Promise.all([
+    db.alarms.where("user_id").equals(userId).toArray(),
+    db.todos.where("user_id").equals(userId).toArray(),
+    db.calendar_events.where("user_id").equals(userId).toArray(),
+  ]);
+
+  const validWs = (wsId: string) => activeWorkspaceIds.size === 0 || activeWorkspaceIds.has(wsId);
+
+  const allAlarms = filterActive(rawAlarms)
+    .filter((a) => validWs(a.workspace_id))
+    .map(normalizeAlarmRow)
+    .sort((a, b) => a.time_of_day.localeCompare(b.time_of_day));
+
+  const allReminderTodos = filterActive(rawTodos).filter(
+    (t) => validWs(t.workspace_id) && !t.is_completed && t.reminder_type !== "none"
+  );
+
+  const allReminderEvents = filterActive(rawEvents)
+    .filter((e) => validWs(e.workspace_id) && e.reminder_type !== "none")
+    .map(normalizeEventRow);
+
+  return { allAlarms, allReminderTodos, allReminderEvents };
+}
+
+async function loadWorkspaceSlices(userId: string, workspaceId: string) {
+  const db = getLocalDb();
+  const [notes, notePages, todoGroups, todos, alarms, calendarEvents] = await Promise.all([
+    db.notes.where("workspace_id").equals(workspaceId).toArray(),
+    db.note_pages.where("workspace_id").equals(workspaceId).toArray(),
+    db.todo_groups.where("workspace_id").equals(workspaceId).toArray(),
+    db.todos.where("workspace_id").equals(workspaceId).toArray(),
+    db.alarms.where("workspace_id").equals(workspaceId).toArray(),
+    db.calendar_events.where("workspace_id").equals(workspaceId).toArray(),
+  ]);
+
+  return {
+    notes: filterActive(notes)
+      .filter((r) => r.user_id === userId)
+      .sort((a, b) => b.updated_at.localeCompare(a.updated_at)),
+    notePages: filterActive(notePages)
+      .filter((r) => r.user_id === userId)
+      .sort((a, b) => a.sort_order - b.sort_order),
+    todoGroups: filterActive(todoGroups)
+      .filter((r) => r.user_id === userId)
+      .sort((a, b) => a.sort_order - b.sort_order),
+    todos: filterActive(todos)
+      .filter((r) => r.user_id === userId)
+      .sort((a, b) => b.updated_at.localeCompare(a.updated_at)),
+    alarms: filterActive(alarms)
+      .filter((r) => r.user_id === userId)
+      .map(normalizeAlarmRow)
+      .sort((a, b) => a.time_of_day.localeCompare(b.time_of_day)),
+    calendarEvents: filterActive(calendarEvents)
+      .filter((r) => r.user_id === userId)
+      .map(normalizeEventRow)
+      .sort((a, b) => a.start_at.localeCompare(b.start_at)),
+  };
+}
+
+async function ensureDefaultNotebookForWorkspace(
+  get: () => WorkspaceState,
+  userId: string,
+  workspaceId: string
+) {
+  const db = getLocalDb();
+  const seededKey = `default_notebook_seeded:${userId}:${workspaceId}`;
+  const legacySeededKey = `default_notebook_seeded:${userId}`;
+  const [seededRecord, legacySeededRecord, wsNotesCount] = await Promise.all([
+    db.meta.get(seededKey),
+    db.meta.get(legacySeededKey),
+    db.notes.where("workspace_id").equals(workspaceId).count(),
+  ]);
+
+  const activeWsNotes = get().activeWorkspaceId === workspaceId ? get().notes : [];
+  const hasActiveNotebook = activeWsNotes.some(
+    (n) => n.title.trim().toLowerCase() === "notebook"
+  );
+
+  if (hasActiveNotebook || wsNotesCount > 0 || legacySeededRecord) {
+    if (!seededRecord && (hasActiveNotebook || wsNotesCount > 0)) {
+      await db.meta.put({ key: seededKey, value: "1" });
+    }
+    return;
+  }
+
+  if (!seededRecord) {
+    get().createNote({
+      title: "Notebook",
+      pageTitle: "Page 1",
+      bodyText: "",
+      contentJson: {},
+      workspaceId,
+    });
+    await db.meta.put({ key: seededKey, value: "1" });
+  }
+}
+
 export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   userId: null,
   userEmail: null,
   profile: null,
+  workspaces: [],
+  activeWorkspaceId: null,
+  workspaceResolved: false,
+  createWorkspaceOpen: false,
+  migrationNoticePending: false,
+
   notes: [],
   notePages: [],
   todoGroups: [],
   todos: [],
   alarms: [],
   calendarEvents: [],
+
+  allAlarms: [],
+  allReminderTodos: [],
+  allReminderEvents: [],
 
   hydrated: false,
   syncStatus: "idle",
@@ -271,6 +444,18 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     set((state) => ({
       commandPanelMode: state.commandPanelMode === "closed" ? "rail" : "closed",
     })),
+  setCreateWorkspaceOpen: (v) => set({ createWorkspaceOpen: v }),
+  dismissMigrationNotice: () => {
+    const uid = get().userId;
+    set({ migrationNoticePending: false });
+    if (uid && typeof window !== "undefined") {
+      try {
+        window.localStorage.setItem(`pebble_workspace_notice_dismissed:${uid}`, "1");
+      } catch {
+        // ignore
+      }
+    }
+  },
 
   hydrate: async (userId, email, fallbackFullName = "") => {
     if (typeof window === "undefined") return;
@@ -285,75 +470,100 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     })();
 
     const db = getLocalDb();
-    const [
-      profileRow,
-      notes,
-      notePages,
-      todoGroups,
-      todos,
-      alarms,
-      calendarEvents,
-      pendingCount,
-      lastMeta,
-    ] = await Promise.all([
+    const [profileRow, rawWorkspaces, savedWsId, pendingCount, lastMeta] = await Promise.all([
       db.profiles.get(userId),
-      db.notes.where("user_id").equals(userId).toArray(),
-      db.note_pages.where("user_id").equals(userId).toArray(),
-      db.todo_groups.where("user_id").equals(userId).toArray(),
-      db.todos.where("user_id").equals(userId).toArray(),
-      db.alarms.where("user_id").equals(userId).toArray(),
-      db.calendar_events.where("user_id").equals(userId).toArray(),
+      db.workspaces.where("user_id").equals(userId).toArray(),
+      readActiveWorkspacePref(userId),
       db.sync_queue.where("user_id").equals(userId).count(),
       db.meta.get(`last_synced_at:${userId}`),
     ]);
 
     const resolvedProfile = profileRow ?? defaultProfile(userId, fallbackFullName);
+    const activeWorkspaces = filterActive(rawWorkspaces).sort((a, b) =>
+      a.created_at.localeCompare(b.created_at)
+    );
+    const activeWsSet = new Set(activeWorkspaces.map((w) => w.id));
+    const resolvedActiveId =
+      savedWsId && activeWsSet.has(savedWsId)
+        ? savedWsId
+        : activeWorkspaces[0]?.id ?? null;
 
-    // Immediate zero-lag render from IndexedDB cache
-    set({
-      userId,
-      userEmail: email,
-      profile: resolvedProfile,
-      notes: filterActive(notes).sort((a, b) => b.updated_at.localeCompare(a.updated_at)),
-      notePages: filterActive(notePages).sort((a, b) => a.sort_order - b.sort_order),
-      todoGroups: filterActive(todoGroups).sort((a, b) => a.sort_order - b.sort_order),
-      todos: filterActive(todos).sort((a, b) => b.updated_at.localeCompare(a.updated_at)),
-      alarms: filterActive(alarms)
-        .map(normalizeAlarmRow)
-        .sort((a, b) => a.time_of_day.localeCompare(b.time_of_day)),
-      calendarEvents: filterActive(calendarEvents)
-        .map(normalizeEventRow)
-        .sort((a, b) => a.start_at.localeCompare(b.start_at)),
-      pendingCount,
-      lastSyncedAt: lastMeta?.value ?? null,
-      sidebarCollapsed: savedCollapsed,
-      hydrated: true,
-    });
+    if (resolvedActiveId) {
+      saveActiveWorkspacePref(userId, resolvedActiveId);
+      const [slices, crossReminders] = await Promise.all([
+        loadWorkspaceSlices(userId, resolvedActiveId),
+        loadCrossWorkspaceReminders(userId, activeWsSet),
+      ]);
+
+      set({
+        userId,
+        userEmail: email,
+        profile: resolvedProfile,
+        workspaces: activeWorkspaces,
+        activeWorkspaceId: resolvedActiveId,
+        workspaceResolved: true,
+        ...slices,
+        ...crossReminders,
+        pendingCount,
+        lastSyncedAt: lastMeta?.value ?? null,
+        sidebarCollapsed: savedCollapsed,
+        hydrated: true,
+      });
+    } else {
+      set({
+        userId,
+        userEmail: email,
+        profile: resolvedProfile,
+        workspaces: [],
+        activeWorkspaceId: null,
+        workspaceResolved: false,
+        notes: [],
+        notePages: [],
+        todoGroups: [],
+        todos: [],
+        alarms: [],
+        calendarEvents: [],
+        allAlarms: [],
+        allReminderTodos: [],
+        allReminderEvents: [],
+        pendingCount,
+        lastSyncedAt: lastMeta?.value ?? null,
+        sidebarCollapsed: savedCollapsed,
+        hydrated: true,
+      });
+    }
 
     // Background delta sync with Supabase
     await get().syncNow();
+    set({ workspaceResolved: true });
 
-    // Auto-create default "Notebook" -> "Page 1" once for new users who have no notes yet
-    const seededKey = `default_notebook_seeded:${userId}`;
-    const [seededRecord, totalUserNotesCount] = await Promise.all([
-      db.meta.get(seededKey),
-      db.notes.where("user_id").equals(userId).count(),
-    ]);
-    const hasActiveNotebook = get().notes.some(
-      (n) => n.title.trim().toLowerCase() === "notebook"
-    );
-    if (hasActiveNotebook || totalUserNotesCount > 0) {
-      if (!seededRecord) {
-        await db.meta.put({ key: seededKey, value: "1" });
+    const finalWsId = get().activeWorkspaceId;
+    if (finalWsId) {
+      await ensureDefaultNotebookForWorkspace(get, userId, finalWsId);
+
+      // Show one-time migration notice for existing accounts migrated to 'Personal Workspace'
+      const currentWorkspaces = get().workspaces;
+      const noticeDismissed = (() => {
+        try {
+          return (
+            window.localStorage.getItem(`pebble_workspace_notice_dismissed:${userId}`) === "1"
+          );
+        } catch {
+          return false;
+        }
+      })();
+      if (
+        !noticeDismissed &&
+        currentWorkspaces.length === 1 &&
+        currentWorkspaces[0].name === "Personal Workspace" &&
+        (get().profile?.welcome_dismissed ||
+          get().notes.length > 0 ||
+          get().todos.length > 0 ||
+          get().alarms.length > 0 ||
+          get().calendarEvents.length > 0)
+      ) {
+        set({ migrationNoticePending: true });
       }
-    } else if (!seededRecord) {
-      get().createNote({
-        title: "Notebook",
-        pageTitle: "Page 1",
-        bodyText: "",
-        contentJson: {},
-      });
-      await db.meta.put({ key: seededKey, value: "1" });
     }
 
     // If profile still hasn't been persisted remotely/locally with default UTC timezone, update quietly
@@ -381,22 +591,16 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     const result = await runSyncCycle(userId);
 
     const db = getLocalDb();
-    const [profileRow, notes, notePages, todoGroups, todos, alarms, calendarEvents, pendingQueue] =
-      await Promise.all([
-        db.profiles.get(userId),
-        db.notes.where("user_id").equals(userId).toArray(),
-        db.note_pages.where("user_id").equals(userId).toArray(),
-        db.todo_groups.where("user_id").equals(userId).toArray(),
-        db.todos.where("user_id").equals(userId).toArray(),
-        db.alarms.where("user_id").equals(userId).toArray(),
-        db.calendar_events.where("user_id").equals(userId).toArray(),
-        db.sync_queue.where("user_id").equals(userId).toArray(),
-      ]);
+    const [profileRow, rawWorkspaces, savedWsId, pendingQueue] = await Promise.all([
+      db.profiles.get(userId),
+      db.workspaces.where("user_id").equals(userId).toArray(),
+      readActiveWorkspacePref(userId),
+      db.sync_queue.where("user_id").equals(userId).toArray(),
+    ]);
 
     const pendingKeys = new Set(pendingQueue.map((q) => q.id));
-
-    // Merge remote/Dexie records without clobbering any in-memory row that was edited mid-sync
     const state = get();
+
     const mergeSlice = <T extends { id: string; updated_at: string; deleted_at: string | null }>(
       table: string,
       localList: T[],
@@ -424,6 +628,24 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       return merged;
     };
 
+    const mergedWorkspaces = mergeSlice("workspaces", state.workspaces, rawWorkspaces).sort(
+      (a, b) => a.created_at.localeCompare(b.created_at)
+    );
+    const activeWsSet = new Set(mergedWorkspaces.map((w) => w.id));
+
+    let nextActiveWorkspaceId = state.activeWorkspaceId;
+    if (!nextActiveWorkspaceId || !activeWsSet.has(nextActiveWorkspaceId)) {
+      nextActiveWorkspaceId =
+        savedWsId && activeWsSet.has(savedWsId)
+          ? savedWsId
+          : mergedWorkspaces[0]?.id ?? null;
+    }
+
+    const activeChanged = nextActiveWorkspaceId !== state.activeWorkspaceId;
+    if (nextActiveWorkspaceId) {
+      saveActiveWorkspacePref(userId, nextActiveWorkspaceId);
+    }
+
     const nextProfile =
       profileRow &&
       !pendingKeys.has(`profiles:${userId}`) &&
@@ -431,31 +653,73 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
         ? profileRow
         : state.profile;
 
-    set({
-      profile: nextProfile,
-      notes: mergeSlice("notes", state.notes, notes).sort((a, b) =>
-        b.updated_at.localeCompare(a.updated_at)
-      ),
-      notePages: mergeSlice("note_pages", state.notePages, notePages).sort(
-        (a, b) => a.sort_order - b.sort_order
-      ),
-      todoGroups: mergeSlice("todo_groups", state.todoGroups, todoGroups).sort(
-        (a, b) => a.sort_order - b.sort_order
-      ),
-      todos: mergeSlice("todos", state.todos, todos).sort((a, b) =>
-        b.updated_at.localeCompare(a.updated_at)
-      ),
-      alarms: mergeSlice("alarms", state.alarms, alarms)
-        .map(normalizeAlarmRow)
-        .sort((a, b) => a.time_of_day.localeCompare(b.time_of_day)),
-      calendarEvents: mergeSlice("calendar_events", state.calendarEvents, calendarEvents)
-        .map(normalizeEventRow)
-        .sort((a, b) => a.start_at.localeCompare(b.start_at)),
-      syncStatus: result.status,
-      lastSyncedAt: result.lastSyncedAt,
-      pendingCount: pendingQueue.length,
-      syncError: result.error ?? null,
-    });
+    const crossReminders = await loadCrossWorkspaceReminders(userId, activeWsSet);
+
+    if (!nextActiveWorkspaceId) {
+      set({
+        profile: nextProfile,
+        workspaces: mergedWorkspaces,
+        activeWorkspaceId: null,
+        notes: [],
+        notePages: [],
+        todoGroups: [],
+        todos: [],
+        alarms: [],
+        calendarEvents: [],
+        ...crossReminders,
+        syncStatus: result.status,
+        lastSyncedAt: result.lastSyncedAt,
+        pendingCount: pendingQueue.length,
+        syncError: result.error ?? null,
+      });
+    } else {
+      const [notes, notePages, todoGroups, todos, alarms, calendarEvents] = await Promise.all([
+        db.notes.where("workspace_id").equals(nextActiveWorkspaceId).toArray(),
+        db.note_pages.where("workspace_id").equals(nextActiveWorkspaceId).toArray(),
+        db.todo_groups.where("workspace_id").equals(nextActiveWorkspaceId).toArray(),
+        db.todos.where("workspace_id").equals(nextActiveWorkspaceId).toArray(),
+        db.alarms.where("workspace_id").equals(nextActiveWorkspaceId).toArray(),
+        db.calendar_events.where("workspace_id").equals(nextActiveWorkspaceId).toArray(),
+      ]);
+
+      const baseNotes = activeChanged ? [] : state.notes;
+      const basePages = activeChanged ? [] : state.notePages;
+      const baseGroups = activeChanged ? [] : state.todoGroups;
+      const baseTodos = activeChanged ? [] : state.todos;
+      const baseAlarms = activeChanged ? [] : state.alarms;
+      const baseEvents = activeChanged ? [] : state.calendarEvents;
+
+      set({
+        profile: nextProfile,
+        workspaces: mergedWorkspaces,
+        activeWorkspaceId: nextActiveWorkspaceId,
+        notes: mergeSlice("notes", baseNotes, notes)
+          .filter((r) => r.user_id === userId && r.workspace_id === nextActiveWorkspaceId)
+          .sort((a, b) => b.updated_at.localeCompare(a.updated_at)),
+        notePages: mergeSlice("note_pages", basePages, notePages)
+          .filter((r) => r.user_id === userId && r.workspace_id === nextActiveWorkspaceId)
+          .sort((a, b) => a.sort_order - b.sort_order),
+        todoGroups: mergeSlice("todo_groups", baseGroups, todoGroups)
+          .filter((r) => r.user_id === userId && r.workspace_id === nextActiveWorkspaceId)
+          .sort((a, b) => a.sort_order - b.sort_order),
+        todos: mergeSlice("todos", baseTodos, todos)
+          .filter((r) => r.user_id === userId && r.workspace_id === nextActiveWorkspaceId)
+          .sort((a, b) => b.updated_at.localeCompare(a.updated_at)),
+        alarms: mergeSlice("alarms", baseAlarms, alarms)
+          .filter((r) => r.user_id === userId && r.workspace_id === nextActiveWorkspaceId)
+          .map(normalizeAlarmRow)
+          .sort((a, b) => a.time_of_day.localeCompare(b.time_of_day)),
+        calendarEvents: mergeSlice("calendar_events", baseEvents, calendarEvents)
+          .filter((r) => r.user_id === userId && r.workspace_id === nextActiveWorkspaceId)
+          .map(normalizeEventRow)
+          .sort((a, b) => a.start_at.localeCompare(b.start_at)),
+        ...crossReminders,
+        syncStatus: result.status,
+        lastSyncedAt: result.lastSyncedAt,
+        pendingCount: pendingQueue.length,
+        syncError: result.error ?? null,
+      });
+    }
 
     // If newer edits arrived while this sync was in flight, schedule one quick follow-up push
     if (pendingQueue.length > 0 && result.status === "synced" && navigator.onLine) {
@@ -477,12 +741,20 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       userId: null,
       userEmail: null,
       profile: null,
+      workspaces: [],
+      activeWorkspaceId: null,
+      workspaceResolved: false,
+      createWorkspaceOpen: false,
+      migrationNoticePending: false,
       notes: [],
       notePages: [],
       todoGroups: [],
       todos: [],
       alarms: [],
       calendarEvents: [],
+      allAlarms: [],
+      allReminderTodos: [],
+      allReminderEvents: [],
       hydrated: false,
       syncStatus: "idle",
       lastSyncedAt: null,
@@ -494,6 +766,235 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       helpOpen: false,
       commandPanelMode: "closed",
     });
+  },
+
+  createWorkspace: async (name, type) => {
+    const userId = get().userId;
+    if (!userId) throw new Error("You must be signed in to create a workspace.");
+    if (typeof navigator !== "undefined" && !navigator.onLine) {
+      throw new Error("Connect to the internet to create a workspace.");
+    }
+
+    const cleanName = name.trim();
+    if (!cleanName || cleanName.length > 60) {
+      throw new Error("Enter a workspace name of up to 60 characters.");
+    }
+
+    if (get().workspaces.length >= 3) {
+      throw new Error("You have reached the maximum of 3 workspaces.");
+    }
+
+    const supabase = createClient();
+    const { data, error } = await supabase
+      .from("workspaces")
+      .insert({
+        id: generateId(),
+        user_id: userId,
+        name: cleanName,
+        type,
+      })
+      .select()
+      .single();
+
+    if (error || !data) {
+      if (error?.message?.toLowerCase().includes("maximum of 3")) {
+        throw new Error("You have reached the maximum of 3 workspaces.");
+      }
+      throw new Error(error?.message || "Couldn't create the workspace. Please try again.");
+    }
+
+    const created = data as Workspace;
+    const db = getLocalDb();
+    await db.workspaces.put(created);
+
+    if (typeof window !== "undefined") {
+      try {
+        window.localStorage.setItem(`pebble_workspace_notice_dismissed:${userId}`, "1");
+      } catch {
+        // ignore
+      }
+    }
+
+    saveActiveWorkspacePref(userId, created.id);
+    const nextWorkspaces = [...get().workspaces, created].sort((a, b) =>
+      a.created_at.localeCompare(b.created_at)
+    );
+
+    set({
+      workspaces: nextWorkspaces,
+      activeWorkspaceId: created.id,
+      workspaceResolved: true,
+      createWorkspaceOpen: false,
+      migrationNoticePending: false,
+      notes: [],
+      notePages: [],
+      todoGroups: [],
+      todos: [],
+      alarms: [],
+      calendarEvents: [],
+      searchOpen: false,
+      quickCaptureOpen: false,
+      helpOpen: false,
+      mobileSidebarOpen: false,
+      commandPanelMode: "closed",
+    });
+
+    await ensureDefaultNotebookForWorkspace(get, userId, created.id);
+    return created;
+  },
+
+  updateWorkspace: async (id, patch) => {
+    const userId = get().userId;
+    const existing = get().workspaces.find((w) => w.id === id);
+    if (!userId || !existing) return;
+
+    const cleanName = patch.name !== undefined ? patch.name.trim() : existing.name;
+    if (!cleanName || cleanName.length > 60) return;
+
+    const now = new Date().toISOString();
+    const updated: Workspace = {
+      ...existing,
+      ...patch,
+      name: cleanName,
+      updated_at: now,
+    };
+
+    set((state) => ({
+      workspaces: state.workspaces.map((w) => (w.id === id ? updated : w)),
+      pendingCount: state.pendingCount + 1,
+    }));
+
+    const db = getLocalDb();
+    await db.workspaces.put(updated);
+    await enqueueUpsert(
+      userId,
+      "workspaces",
+      id,
+      updated as unknown as Record<string, unknown>,
+      now
+    );
+    scheduleFollowUpSync(get, 600);
+  },
+
+  deleteWorkspace: async (id) => {
+    const userId = get().userId;
+    const currentWorkspaces = get().workspaces;
+    const target = currentWorkspaces.find((w) => w.id === id);
+    if (!userId || !target) return;
+    if (currentWorkspaces.length <= 1) {
+      throw new Error("You cannot delete your only workspace.");
+    }
+    if (typeof navigator !== "undefined" && !navigator.onLine) {
+      throw new Error("Connect to the internet to delete a workspace.");
+    }
+
+    const now = new Date().toISOString();
+    const supabase = createClient();
+
+    // Soft-delete workspace on server first (guard trigger verifies >=1 active workspace remains)
+    const { error: wsErr } = await supabase
+      .from("workspaces")
+      .update({ deleted_at: now, updated_at: now })
+      .eq("id", id)
+      .eq("user_id", userId);
+
+    if (wsErr) {
+      throw new Error(wsErr.message || "Could not delete workspace.");
+    }
+
+    // Soft-delete workspace-owned records on server so cron push/sync never revive deleted workspace items
+    await Promise.all([
+      supabase
+        .from("alarms")
+        .update({ deleted_at: now, next_trigger_at: null, is_active: false, updated_at: now })
+        .eq("workspace_id", id)
+        .eq("user_id", userId)
+        .is("deleted_at", null),
+      supabase
+        .from("todos")
+        .update({ deleted_at: now, next_notify_at: null, updated_at: now })
+        .eq("workspace_id", id)
+        .eq("user_id", userId)
+        .is("deleted_at", null),
+      supabase
+        .from("calendar_events")
+        .update({ deleted_at: now, next_notify_at: null, updated_at: now })
+        .eq("workspace_id", id)
+        .eq("user_id", userId)
+        .is("deleted_at", null),
+      supabase
+        .from("notes")
+        .update({ deleted_at: now, updated_at: now })
+        .eq("workspace_id", id)
+        .eq("user_id", userId)
+        .is("deleted_at", null),
+      supabase
+        .from("note_pages")
+        .update({ deleted_at: now, updated_at: now })
+        .eq("workspace_id", id)
+        .eq("user_id", userId)
+        .is("deleted_at", null),
+      supabase
+        .from("todo_groups")
+        .update({ deleted_at: now, updated_at: now })
+        .eq("workspace_id", id)
+        .eq("user_id", userId)
+        .is("deleted_at", null),
+    ]);
+
+    const db = getLocalDb();
+    await db.workspaces.put({ ...target, deleted_at: now, updated_at: now });
+    await deleteWorkspaceLocalRecords(userId, id);
+
+    const remaining = currentWorkspaces.filter((w) => w.id !== id);
+    const activeWsSet = new Set(remaining.map((w) => w.id));
+    const crossReminders = await loadCrossWorkspaceReminders(userId, activeWsSet);
+
+    if (get().activeWorkspaceId === id) {
+      const nextActive = remaining[0];
+      saveActiveWorkspacePref(userId, nextActive.id);
+      const slices = await loadWorkspaceSlices(userId, nextActive.id);
+      set({
+        workspaces: remaining,
+        activeWorkspaceId: nextActive.id,
+        ...slices,
+        ...crossReminders,
+        searchOpen: false,
+        quickCaptureOpen: false,
+        helpOpen: false,
+        mobileSidebarOpen: false,
+        commandPanelMode: "closed",
+      });
+      await ensureDefaultNotebookForWorkspace(get, userId, nextActive.id);
+    } else {
+      set({
+        workspaces: remaining,
+        ...crossReminders,
+      });
+    }
+  },
+
+  switchWorkspace: async (workspaceId) => {
+    const userId = get().userId;
+    const target = get().workspaces.find((w) => w.id === workspaceId);
+    if (!userId || !target) return null;
+    if (get().activeWorkspaceId === workspaceId) return target;
+
+    saveActiveWorkspacePref(userId, workspaceId);
+    const slices = await loadWorkspaceSlices(userId, workspaceId);
+
+    set({
+      activeWorkspaceId: workspaceId,
+      ...slices,
+      searchOpen: false,
+      quickCaptureOpen: false,
+      helpOpen: false,
+      mobileSidebarOpen: false,
+      commandPanelMode: "closed",
+    });
+
+    await ensureDefaultNotebookForWorkspace(get, userId, workspaceId);
+    return target;
   },
 
   updateProfile: async (patch) => {
@@ -523,14 +1024,18 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     pageTitle = "",
     bodyText = "",
     contentJson = {},
+    workspaceId,
   }) => {
     const userId = get().userId!;
+    const targetWorkspaceId = workspaceId || get().activeWorkspaceId!;
+    const isActive = targetWorkspaceId === get().activeWorkspaceId;
     const now = new Date().toISOString();
     const noteId = generateId();
     const pageId = generateId();
     const note: Note = {
       id: noteId,
       user_id: userId,
+      workspace_id: targetWorkspaceId,
       title: title.trim(),
       icon,
       color: color || NOTE_COLORS[get().notes.length % NOTE_COLORS.length],
@@ -544,6 +1049,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       id: pageId,
       note_id: noteId,
       user_id: userId,
+      workspace_id: targetWorkspaceId,
       title: pageTitle.trim(),
       content_json: contentJson,
       content_text: bodyText,
@@ -553,11 +1059,15 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       updated_at: now,
     };
 
-    set((state) => ({
-      notes: [note, ...state.notes],
-      notePages: [...state.notePages, page],
-      pendingCount: state.pendingCount + 2,
-    }));
+    if (isActive) {
+      set((state) => ({
+        notes: [note, ...state.notes],
+        notePages: [...state.notePages, page],
+        pendingCount: state.pendingCount + 2,
+      }));
+    } else {
+      set((state) => ({ pendingCount: state.pendingCount + 2 }));
+    }
 
     const db = getLocalDb();
     void db.notes.put(note);
@@ -611,13 +1121,16 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
 
   createNotePage: (noteId, title = "") => {
     const userId = get().userId;
-    if (!userId) return null;
+    const note = get().notes.find((n) => n.id === noteId);
+    const workspaceId = note?.workspace_id || get().activeWorkspaceId;
+    if (!userId || !workspaceId) return null;
     const now = new Date().toISOString();
     const siblingCount = get().notePages.filter((p) => p.note_id === noteId).length;
     const page: NotePage = {
       id: generateId(),
       note_id: noteId,
       user_id: userId,
+      workspace_id: workspaceId,
       title: title.trim(),
       content_json: {},
       content_text: "",
@@ -640,7 +1153,25 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   updateNotePage: (pageId, patch) => {
     const userId = get().userId;
     const existing = get().notePages.find((p) => p.id === pageId);
-    if (!userId || !existing) return;
+    if (!userId) return;
+    if (!existing) {
+      // Fallback for unmount flushes triggered right after a workspace switch
+      const db = getLocalDb();
+      void db.note_pages.get(pageId).then((dbPage) => {
+        if (!dbPage || dbPage.user_id !== userId) return;
+        const now = new Date().toISOString();
+        const updated: NotePage = { ...dbPage, ...patch, updated_at: now };
+        void db.note_pages.put(updated);
+        void enqueueUpsert(
+          userId,
+          "note_pages",
+          pageId,
+          updated as unknown as Record<string, unknown>,
+          now
+        );
+      });
+      return;
+    }
     const now = new Date().toISOString();
     const updated: NotePage = { ...existing, ...patch, updated_at: now };
     set((state) => ({
@@ -732,13 +1263,15 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
 
   createTodoGroup: (name, color) => {
     const userId = get().userId;
+    const workspaceId = get().activeWorkspaceId;
     const clean = name.trim();
-    if (!userId || !clean) return null;
+    if (!userId || !workspaceId || !clean) return null;
     const now = new Date().toISOString();
     const existingGroups = get().todoGroups;
     const group: TodoGroup = {
       id: generateId(),
       user_id: userId,
+      workspace_id: workspaceId,
       name: clean,
       color: color || TODO_GROUP_COLORS[existingGroups.length % TODO_GROUP_COLORS.length],
       sort_order: existingGroups.length,
@@ -844,9 +1377,12 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     rrule = null,
     reminderType = "none",
     reminderOffsetMins = 0,
+    workspaceId,
   }) => {
     const userId = get().userId;
-    if (!userId || !title.trim()) return null;
+    const targetWorkspaceId = workspaceId || get().activeWorkspaceId;
+    if (!userId || !targetWorkspaceId || !title.trim()) return null;
+    const isActiveWs = targetWorkspaceId === get().activeWorkspaceId;
     const now = new Date().toISOString();
     const tz = get().profile?.timezone || undefined;
     const effectiveDueAt =
@@ -865,6 +1401,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     const todo: Todo = {
       id: generateId(),
       user_id: userId,
+      workspace_id: targetWorkspaceId,
       note_page_id: notePageId,
       group_id: groupId,
       sort_order: sortOrder,
@@ -884,8 +1421,13 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       created_at: now,
       updated_at: now,
     };
+
     set((state) => ({
-      todos: [todo, ...state.todos],
+      todos: isActiveWs ? [todo, ...state.todos] : state.todos,
+      allReminderTodos:
+        todo.reminder_type !== "none"
+          ? [todo, ...state.allReminderTodos]
+          : state.allReminderTodos,
       pendingCount: state.pendingCount + 1,
     }));
     const db = getLocalDb();
@@ -901,7 +1443,9 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
 
   updateTodo: (id, patch) => {
     const userId = get().userId;
-    const existing = get().todos.find((t) => t.id === id);
+    const existing =
+      get().todos.find((t) => t.id === id) ??
+      get().allReminderTodos.find((t) => t.id === id);
     if (!userId || !existing) return;
     const now = new Date().toISOString();
     const merged: Todo = { ...existing, ...patch, updated_at: now };
@@ -949,7 +1493,8 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     if (
       patch.is_completed !== undefined &&
       patch.is_completed !== existing.is_completed &&
-      merged.note_page_id
+      merged.note_page_id &&
+      merged.workspace_id === get().activeWorkspaceId
     ) {
       const linkedPage = get().notePages.find((p) => p.id === merged.note_page_id);
       if (linkedPage) {
@@ -968,8 +1513,18 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       }
     }
 
+    const isActiveWs = merged.workspace_id === get().activeWorkspaceId;
+    const keepsReminder = !merged.deleted_at && !merged.is_completed && merged.reminder_type !== "none";
+
     set((state) => ({
-      todos: state.todos.map((t) => (t.id === id ? merged : t)),
+      todos: isActiveWs
+        ? state.todos.map((t) => (t.id === id ? merged : t))
+        : state.todos,
+      allReminderTodos: keepsReminder
+        ? state.allReminderTodos.some((t) => t.id === id)
+          ? state.allReminderTodos.map((t) => (t.id === id ? merged : t))
+          : [merged, ...state.allReminderTodos]
+        : state.allReminderTodos.filter((t) => t.id !== id),
       notePages: updatedLinkedPage
         ? state.notePages.map((p) => (p.id === updatedLinkedPage!.id ? updatedLinkedPage! : p))
         : state.notePages,
@@ -1005,7 +1560,9 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   },
 
   toggleTodo: (id) => {
-    const existing = get().todos.find((t) => t.id === id);
+    const existing =
+      get().todos.find((t) => t.id === id) ??
+      get().allReminderTodos.find((t) => t.id === id);
     if (!existing) return null;
     const nextDone = !existing.is_completed;
     get().updateTodo(id, {
@@ -1033,6 +1590,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
         rrule: existing.rrule,
         reminderType: existing.reminder_type as ReminderType,
         reminderOffsetMins: existing.reminder_offset_mins,
+        workspaceId: existing.workspace_id,
       });
       return nextTask;
     }
@@ -1052,6 +1610,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     };
     set((state) => ({
       todos: state.todos.filter((t) => t.id !== id),
+      allReminderTodos: state.allReminderTodos.filter((t) => t.id !== id),
       pendingCount: state.pendingCount + 1,
     }));
     const db = getLocalDb();
@@ -1075,10 +1634,19 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       deleted_at: null,
       updated_at: now,
     };
+    const isActiveWs = restored.workspace_id === get().activeWorkspaceId;
+    const keepsReminder = !restored.is_completed && restored.reminder_type !== "none";
     set((state) => ({
-      todos: state.todos.some((t) => t.id === restored.id)
-        ? state.todos.map((t) => (t.id === restored.id ? restored : t))
-        : [restored, ...state.todos],
+      todos: isActiveWs
+        ? state.todos.some((t) => t.id === restored.id)
+          ? state.todos.map((t) => (t.id === restored.id ? restored : t))
+          : [restored, ...state.todos]
+        : state.todos,
+      allReminderTodos: keepsReminder
+        ? state.allReminderTodos.some((t) => t.id === restored.id)
+          ? state.allReminderTodos.map((t) => (t.id === restored.id ? restored : t))
+          : [restored, ...state.allReminderTodos]
+        : state.allReminderTodos,
       pendingCount: state.pendingCount + 1,
     }));
     const db = getLocalDb();
@@ -1108,6 +1676,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     }));
     set((state) => ({
       todos: state.todos.filter((t) => !completedIds.has(t.id)),
+      allReminderTodos: state.allReminderTodos.filter((t) => !completedIds.has(t.id)),
       pendingCount: state.pendingCount + tombstones.length,
     }));
     const db = getLocalDb();
@@ -1135,9 +1704,12 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     color = "#0EA5E9",
     reminderType = "none",
     reminderOffsetMins = 0,
+    workspaceId,
   }) => {
     const userId = get().userId;
-    if (!userId || !title.trim()) return null;
+    const targetWorkspaceId = workspaceId || get().activeWorkspaceId;
+    if (!userId || !targetWorkspaceId || !title.trim()) return null;
+    const isActiveWs = targetWorkspaceId === get().activeWorkspaceId;
     const now = new Date().toISOString();
     const resolvedOffset = reminderType === "none" ? 0 : Math.max(0, reminderOffsetMins);
     const nextNotifyAt = computeTodoNextNotifyAt(
@@ -1149,6 +1721,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     const event: CalendarEvent = {
       id: generateId(),
       user_id: userId,
+      workspace_id: targetWorkspaceId,
       title: title.trim(),
       description: description.trim(),
       start_at: startAt,
@@ -1164,9 +1737,15 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       updated_at: now,
     };
     set((state) => ({
-      calendarEvents: [...state.calendarEvents, event].sort((a, b) =>
-        a.start_at.localeCompare(b.start_at)
-      ),
+      calendarEvents: isActiveWs
+        ? [...state.calendarEvents, event].sort((a, b) =>
+            a.start_at.localeCompare(b.start_at)
+          )
+        : state.calendarEvents,
+      allReminderEvents:
+        event.reminder_type !== "none"
+          ? [...state.allReminderEvents, event]
+          : state.allReminderEvents,
       pendingCount: state.pendingCount + 1,
     }));
     const db = getLocalDb();
@@ -1188,7 +1767,9 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
 
   updateEvent: (id, patch) => {
     const userId = get().userId;
-    const existing = get().calendarEvents.find((e) => e.id === id);
+    const existing =
+      get().calendarEvents.find((e) => e.id === id) ??
+      get().allReminderEvents.find((e) => e.id === id);
     if (!userId || !existing) return;
     const now = new Date().toISOString();
     const merged: CalendarEvent = { ...existing, ...patch, updated_at: now };
@@ -1217,10 +1798,20 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       }
     }
 
+    const isActiveWs = merged.workspace_id === get().activeWorkspaceId;
+    const keepsReminder = !merged.deleted_at && merged.reminder_type !== "none";
+
     set((state) => ({
-      calendarEvents: state.calendarEvents
-        .map((e) => (e.id === id ? merged : e))
-        .sort((a, b) => a.start_at.localeCompare(b.start_at)),
+      calendarEvents: isActiveWs
+        ? state.calendarEvents
+            .map((e) => (e.id === id ? merged : e))
+            .sort((a, b) => a.start_at.localeCompare(b.start_at))
+        : state.calendarEvents,
+      allReminderEvents: keepsReminder
+        ? state.allReminderEvents.some((e) => e.id === id)
+          ? state.allReminderEvents.map((e) => (e.id === id ? merged : e))
+          : [...state.allReminderEvents, merged]
+        : state.allReminderEvents.filter((e) => e.id !== id),
       pendingCount: state.pendingCount + 1,
     }));
     const db = getLocalDb();
@@ -1256,6 +1847,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     };
     set((state) => ({
       calendarEvents: state.calendarEvents.filter((e) => e.id !== id),
+      allReminderEvents: state.allReminderEvents.filter((e) => e.id !== id),
       pendingCount: state.pendingCount + 1,
     }));
     const db = getLocalDb();
@@ -1284,9 +1876,12 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     snoozeMinutes = 10,
     repeatIntervalMins = DEFAULT_ALARM_REPEAT_INTERVAL_MINS,
     isActive = true,
+    workspaceId,
   }) => {
     const userId = get().userId;
-    if (!userId || !title.trim()) return null;
+    const targetWorkspaceId = workspaceId || get().activeWorkspaceId;
+    if (!userId || !targetWorkspaceId || !title.trim()) return null;
+    const isActiveWs = targetWorkspaceId === get().activeWorkspaceId;
     const now = new Date().toISOString();
     const tz = get().profile?.timezone || getBrowserTimezone();
     const normalizedTime = normalizeTimeOfDay(timeOfDay);
@@ -1305,6 +1900,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     const alarm: Alarm = {
       id: generateId(),
       user_id: userId,
+      workspace_id: targetWorkspaceId,
       title: title.trim(),
       time_of_day: normalizedTime,
       timezone: tz,
@@ -1321,7 +1917,12 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       updated_at: now,
     };
     set((state) => ({
-      alarms: [...state.alarms, alarm].sort((a, b) =>
+      alarms: isActiveWs
+        ? [...state.alarms, alarm].sort((a, b) =>
+            a.time_of_day.localeCompare(b.time_of_day)
+          )
+        : state.alarms,
+      allAlarms: [...state.allAlarms, alarm].sort((a, b) =>
         a.time_of_day.localeCompare(b.time_of_day)
       ),
       pendingCount: state.pendingCount + 1,
@@ -1345,7 +1946,9 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
 
   updateAlarm: (id, patch) => {
     const userId = get().userId;
-    const existing = get().alarms.find((a) => a.id === id);
+    const existing =
+      get().alarms.find((a) => a.id === id) ??
+      get().allAlarms.find((a) => a.id === id);
     if (!userId || !existing) return;
     const now = new Date().toISOString();
     const { oneTimeDate, ...alarmPatch } = patch;
@@ -1379,8 +1982,15 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       });
     }
 
+    const isActiveWs = merged.workspace_id === get().activeWorkspaceId;
+
     set((state) => ({
-      alarms: state.alarms
+      alarms: isActiveWs
+        ? state.alarms
+            .map((a) => (a.id === id ? merged : a))
+            .sort((a, b) => a.time_of_day.localeCompare(b.time_of_day))
+        : state.alarms,
+      allAlarms: state.allAlarms
         .map((a) => (a.id === id ? merged : a))
         .sort((a, b) => a.time_of_day.localeCompare(b.time_of_day)),
       pendingCount: state.pendingCount + 1,
@@ -1402,7 +2012,9 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   },
 
   toggleAlarm: (id) => {
-    const existing = get().alarms.find((a) => a.id === id);
+    const existing =
+      get().alarms.find((a) => a.id === id) ??
+      get().allAlarms.find((a) => a.id === id);
     if (!existing) return;
     const nextActive = !existing.is_active;
     const tz = get().profile?.timezone || existing.timezone;
@@ -1421,7 +2033,9 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   },
 
   snoozeAlarm: (id, minutes) => {
-    const existing = get().alarms.find((a) => a.id === id);
+    const existing =
+      get().alarms.find((a) => a.id === id) ??
+      get().allAlarms.find((a) => a.id === id);
     if (!existing || !existing.is_active) return;
     const snoozeMins = Math.max(1, Math.min(120, minutes ?? existing.snooze_minutes ?? 10));
     const now = new Date().toISOString();
@@ -1436,7 +2050,9 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   },
 
   dismissAlarm: (id) => {
-    const existing = get().alarms.find((a) => a.id === id);
+    const existing =
+      get().alarms.find((a) => a.id === id) ??
+      get().allAlarms.find((a) => a.id === id);
     if (!existing) return;
     const nowDate = new Date();
     const now = nowDate.toISOString();
@@ -1476,7 +2092,9 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   },
 
   missAlarm: (id) => {
-    const existing = get().alarms.find((a) => a.id === id);
+    const existing =
+      get().alarms.find((a) => a.id === id) ??
+      get().allAlarms.find((a) => a.id === id);
     if (!existing || !existing.is_active) return null;
     const repeatMins = existing.repeat_interval_mins ?? 0;
     const currentRetries = existing.retry_count ?? 0;
@@ -1509,6 +2127,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     };
     set((state) => ({
       alarms: state.alarms.filter((a) => a.id !== id),
+      allAlarms: state.allAlarms.filter((a) => a.id !== id),
       pendingCount: state.pendingCount + 1,
     }));
     const db = getLocalDb();
@@ -1562,10 +2181,17 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       deleted_at: null,
       updated_at: now,
     };
+    const isActiveWs = restored.workspace_id === get().activeWorkspaceId;
     set((state) => ({
-      alarms: (state.alarms.some((a) => a.id === restored.id)
-        ? state.alarms.map((a) => (a.id === restored.id ? restored : a))
-        : [...state.alarms, restored]
+      alarms: isActiveWs
+        ? (state.alarms.some((a) => a.id === restored.id)
+            ? state.alarms.map((a) => (a.id === restored.id ? restored : a))
+            : [...state.alarms, restored]
+          ).sort((a, b) => a.time_of_day.localeCompare(b.time_of_day))
+        : state.alarms,
+      allAlarms: (state.allAlarms.some((a) => a.id === restored.id)
+        ? state.allAlarms.map((a) => (a.id === restored.id ? restored : a))
+        : [...state.allAlarms, restored]
       ).sort((a, b) => a.time_of_day.localeCompare(b.time_of_day)),
       pendingCount: state.pendingCount + 1,
     }));

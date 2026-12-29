@@ -7,10 +7,12 @@ import type {
   Profile,
   Todo,
   TodoGroup,
+  Workspace,
 } from "@/types/database";
 
 export type SyncTableName =
   | "profiles"
+  | "workspaces"
   | "notes"
   | "note_pages"
   | "todo_groups"
@@ -35,6 +37,7 @@ export interface MetaRecord {
 
 class PebbleDatabase extends Dexie {
   profiles!: Table<Profile, string>;
+  workspaces!: Table<Workspace, string>;
   notes!: Table<Note, string>;
   note_pages!: Table<NotePage, string>;
   todo_groups!: Table<TodoGroup, string>;
@@ -64,6 +67,18 @@ class PebbleDatabase extends Dexie {
       todos: "id, user_id, group_id, due_at, is_completed, updated_at, deleted_at",
       alarms: "id, user_id, is_active, next_trigger_at, updated_at, deleted_at",
       calendar_events: "id, user_id, start_at, updated_at, deleted_at",
+      sync_queue: "id, user_id, table, updated_at",
+      meta: "key",
+    });
+    this.version(3).stores({
+      profiles: "id, updated_at",
+      workspaces: "id, user_id, type, updated_at, deleted_at",
+      notes: "id, user_id, workspace_id, updated_at, is_pinned, deleted_at",
+      note_pages: "id, user_id, workspace_id, note_id, updated_at, deleted_at",
+      todo_groups: "id, user_id, workspace_id, sort_order, updated_at, deleted_at",
+      todos: "id, user_id, workspace_id, group_id, due_at, is_completed, updated_at, deleted_at",
+      alarms: "id, user_id, workspace_id, is_active, next_trigger_at, updated_at, deleted_at",
+      calendar_events: "id, user_id, workspace_id, start_at, updated_at, deleted_at",
       sync_queue: "id, user_id, table, updated_at",
       meta: "key",
     });
@@ -99,13 +114,13 @@ export async function enqueueUpsert(
   });
 }
 
-export async function clearUserLocalData(userId: string) {
+export async function deleteWorkspaceLocalRecords(userId: string, workspaceId: string) {
   if (typeof window === "undefined") return;
   const db = getLocalDb();
   await db.transaction(
     "rw",
     [
-      db.profiles,
+      db.workspaces,
       db.notes,
       db.note_pages,
       db.todo_groups,
@@ -116,15 +131,77 @@ export async function clearUserLocalData(userId: string) {
       db.meta,
     ],
     async () => {
-      await db.profiles.delete(userId);
-      await db.notes.where("user_id").equals(userId).delete();
-      await db.note_pages.where("user_id").equals(userId).delete();
-      await db.todo_groups.where("user_id").equals(userId).delete();
-      await db.todos.where("user_id").equals(userId).delete();
-      await db.alarms.where("user_id").equals(userId).delete();
-      await db.calendar_events.where("user_id").equals(userId).delete();
-      await db.sync_queue.where("user_id").equals(userId).delete();
-      await db.meta.delete(`last_synced_at:${userId}`);
+      const [notes, pages, groups, todos, alarms, events] = await Promise.all([
+        db.notes.where("workspace_id").equals(workspaceId).toArray(),
+        db.note_pages.where("workspace_id").equals(workspaceId).toArray(),
+        db.todo_groups.where("workspace_id").equals(workspaceId).toArray(),
+        db.todos.where("workspace_id").equals(workspaceId).toArray(),
+        db.alarms.where("workspace_id").equals(workspaceId).toArray(),
+        db.calendar_events.where("workspace_id").equals(workspaceId).toArray(),
+      ]);
+
+      const queueKeys: string[] = [`workspaces:${workspaceId}`];
+      for (const r of notes) queueKeys.push(`notes:${r.id}`);
+      for (const r of pages) queueKeys.push(`note_pages:${r.id}`);
+      for (const r of groups) queueKeys.push(`todo_groups:${r.id}`);
+      for (const r of todos) queueKeys.push(`todos:${r.id}`);
+      for (const r of alarms) queueKeys.push(`alarms:${r.id}`);
+      for (const r of events) queueKeys.push(`calendar_events:${r.id}`);
+
+      await Promise.all([
+        db.notes.where("workspace_id").equals(workspaceId).delete(),
+        db.note_pages.where("workspace_id").equals(workspaceId).delete(),
+        db.todo_groups.where("workspace_id").equals(workspaceId).delete(),
+        db.todos.where("workspace_id").equals(workspaceId).delete(),
+        db.alarms.where("workspace_id").equals(workspaceId).delete(),
+        db.calendar_events.where("workspace_id").equals(workspaceId).delete(),
+        db.sync_queue.bulkDelete(queueKeys),
+        db.meta.delete(`default_notebook_seeded:${userId}:${workspaceId}`),
+        db.meta.delete(`command_threads_v3:${userId}:${workspaceId}`),
+      ]);
+    }
+  );
+}
+
+export async function clearUserLocalData(userId: string) {
+  if (typeof window === "undefined") return;
+  const db = getLocalDb();
+  await db.transaction(
+    "rw",
+    [
+      db.profiles,
+      db.workspaces,
+      db.notes,
+      db.note_pages,
+      db.todo_groups,
+      db.todos,
+      db.alarms,
+      db.calendar_events,
+      db.sync_queue,
+      db.meta,
+    ],
+    async () => {
+      const allMeta = await db.meta.toArray();
+      const userMetaKeys = allMeta
+        .map((m) => m.key)
+        .filter(
+          (k) =>
+            k.includes(`:${userId}`) ||
+            k === `last_synced_at:${userId}`
+        );
+
+      await Promise.all([
+        db.profiles.delete(userId),
+        db.workspaces.where("user_id").equals(userId).delete(),
+        db.notes.where("user_id").equals(userId).delete(),
+        db.note_pages.where("user_id").equals(userId).delete(),
+        db.todo_groups.where("user_id").equals(userId).delete(),
+        db.todos.where("user_id").equals(userId).delete(),
+        db.alarms.where("user_id").equals(userId).delete(),
+        db.calendar_events.where("user_id").equals(userId).delete(),
+        db.sync_queue.where("user_id").equals(userId).delete(),
+        userMetaKeys.length ? db.meta.bulkDelete(userMetaKeys) : Promise.resolve(),
+      ]);
     }
   );
 }

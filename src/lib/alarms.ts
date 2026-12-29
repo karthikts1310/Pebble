@@ -26,10 +26,16 @@ export const DEFAULT_ALARMS_PREFS: AlarmsPagePrefs = {
   filter: "all",
 };
 
-export function loadAlarmsPrefs(userId: string | null): AlarmsPagePrefs {
+export function loadAlarmsPrefs(
+  userId: string | null,
+  workspaceId?: string | null
+): AlarmsPagePrefs {
   if (typeof window === "undefined" || !userId) return DEFAULT_ALARMS_PREFS;
   try {
-    const raw = window.localStorage.getItem(`pebble_alarms_prefs:${userId}`);
+    const raw =
+      (workspaceId
+        ? window.localStorage.getItem(`pebble_alarms_prefs:${userId}:${workspaceId}`)
+        : null) ?? window.localStorage.getItem(`pebble_alarms_prefs:${userId}`);
     if (!raw) return DEFAULT_ALARMS_PREFS;
     const parsed = JSON.parse(raw) as Partial<AlarmsPagePrefs>;
     return {
@@ -40,26 +46,36 @@ export function loadAlarmsPrefs(userId: string | null): AlarmsPagePrefs {
   }
 }
 
-export function saveAlarmsPrefs(userId: string | null, prefs: AlarmsPagePrefs) {
+export function saveAlarmsPrefs(
+  userId: string | null,
+  prefs: AlarmsPagePrefs,
+  workspaceId?: string | null
+) {
   if (typeof window === "undefined" || !userId) return;
   try {
-    window.localStorage.setItem(
-      `pebble_alarms_prefs:${userId}`,
-      JSON.stringify(prefs)
-    );
+    const key = workspaceId
+      ? `pebble_alarms_prefs:${userId}:${workspaceId}`
+      : `pebble_alarms_prefs:${userId}`;
+    window.localStorage.setItem(key, JSON.stringify(prefs));
   } catch {
     // ignore storage errors
   }
 }
 
-export const DEFAULT_ALARM_SOUND_PRESET: SoundPreset = "pulse";
-export const MODERN_REMINDER_AUDIO_SRC = "/sounds/modern-reminder.mp3";
+export const DEFAULT_ALARM_SOUND_PRESET: SoundPreset = "fresh";
+export const MP3_SOUND_SOURCES: Partial<Record<SoundPreset, string>> = {
+  fresh: "/sounds/fresh.mp3",
+  soft: "/sounds/soft.mp3",
+  pulse: "/sounds/modern-reminder.mp3",
+};
 
 export const ALARM_SOUND_PRESETS: Array<{
   id: SoundPreset;
   label: string;
   description: string;
 }> = [
+  { id: "fresh", label: "Fresh", description: "Bright, crisp wake-up tone" },
+  { id: "soft", label: "Soft", description: "Gentle, soothing reminder tone" },
   { id: "pulse", label: "Modern Reminder", description: "Clean modern alarm tone" },
   { id: "chime", label: "Calm Chime", description: "Warm ascending harmonic triad" },
   { id: "bell", label: "Morning Bell", description: "Clear resonant bell shimmer" },
@@ -343,7 +359,7 @@ function playSynthesizedTone(preset: SoundPreset) {
       osc.stop(ctx.currentTime + startOffset + dur + 0.03);
     };
 
-    if (preset === "pulse") {
+    if (preset === "fresh" || preset === "soft" || preset === "pulse") {
       // Fallback synthesized wake tone if MP3 playback is unavailable
       playNote(880, 0, 0.14, "triangle", 0.16);
       playNote(880, 0.2, 0.14, "triangle", 0.16);
@@ -376,9 +392,10 @@ export function playAlarmSoundPulse(
   stopAlarmSound();
   if (preset === "vibrate") return;
 
-  if (preset === "pulse" && typeof Audio !== "undefined") {
+  const mp3Src = MP3_SOUND_SOURCES[preset];
+  if (mp3Src && typeof Audio !== "undefined") {
     try {
-      const audio = new Audio(MODERN_REMINDER_AUDIO_SRC);
+      const audio = new Audio(mp3Src);
       audio.loop = Boolean(options?.loop);
       audio.preload = "auto";
       activeAudioElement = audio;
@@ -400,7 +417,7 @@ export function playAlarmSoundPulse(
           if (activeAudioElement === audio) {
             stopAlarmSound();
           }
-          playSynthesizedTone("pulse");
+          playSynthesizedTone(preset);
         });
       }
       return;

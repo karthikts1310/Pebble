@@ -6,8 +6,11 @@
 export const ANDROID_APK_DOWNLOAD_URL =
   process.env.NEXT_PUBLIC_ANDROID_APK_URL?.trim() || "";
 
+export const PEBBLE_APP_VERSION = "1.2.6";
+
 export const ANDROID_APP_META = {
   platform: "Android",
   format: "APK",
   distribution: "GitHub Releases",
+  version: PEBBLE_APP_VERSION,
 } as const;

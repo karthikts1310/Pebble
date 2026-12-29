@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { X } from "lucide-react";
 import { PebbleLogo } from "@/components/brand/PebbleLogo";
+import { PEBBLE_APP_VERSION } from "@/lib/app-release";
 import { useWorkspaceStore } from "@/store/workspace";
 
 export function HelpModal() {
@@ -26,7 +27,9 @@ export function HelpModal() {
         <div className="flex items-start justify-between">
           <div className="space-y-1">
             <PebbleLogo size={30} />
-            <p className="text-[12.5px] text-ink-muted">Pebble by TrexaSoft · v1.0.0</p>
+            <p className="text-[12.5px] text-ink-muted">
+              Pebble by TrexaSoft · v{PEBBLE_APP_VERSION}
+            </p>
           </div>
           <button
             type="button"

@@ -37,6 +37,7 @@ import {
   isDefaultNotebookTitle,
 } from "@/lib/notes";
 import { noteHref } from "@/lib/routes";
+import { getLocalDb } from "@/lib/db/dexie";
 import { cn, formatRelativeTime } from "@/lib/utils";
 import { useWorkspaceStore } from "@/store/workspace";
 import type { Json } from "@/types/database";
@@ -46,6 +47,9 @@ export function NoteDetailClient({ noteId }: { noteId: string }) {
   const isDraft = noteId === "new";
 
   const userId = useWorkspaceStore((s) => s.userId);
+  const workspaces = useWorkspaceStore((s) => s.workspaces);
+  const activeWorkspaceId = useWorkspaceStore((s) => s.activeWorkspaceId);
+  const switchWorkspace = useWorkspaceStore((s) => s.switchWorkspace);
   const notes = useWorkspaceStore((s) => s.notes);
   const notePages = useWorkspaceStore((s) => s.notePages);
   const todos = useWorkspaceStore((s) => s.todos);
@@ -119,8 +123,51 @@ export function NoteDetailClient({ noteId }: { noteId: string }) {
   const [savingManual, setSavingManual] = useState(false);
   const [confirmDeleteNote, setConfirmDeleteNote] = useState(false);
   const [pageToDelete, setPageToDelete] = useState<{ id: string; title: string } | null>(null);
+  const [otherWorkspaceLookup, setOtherWorkspaceLookup] = useState<{
+    noteId: string;
+    activeWorkspaceId: string | null;
+    ownerId: string | null;
+  } | null>(null);
 
   const note = isDraft ? null : notes.find((n) => n.id === noteId);
+  const otherWorkspaceOwner = useMemo(() => {
+    if (
+      isDraft ||
+      note ||
+      !otherWorkspaceLookup ||
+      otherWorkspaceLookup.noteId !== noteId ||
+      otherWorkspaceLookup.activeWorkspaceId !== activeWorkspaceId ||
+      !otherWorkspaceLookup.ownerId
+    ) {
+      return null;
+    }
+    return workspaces.find((w) => w.id === otherWorkspaceLookup.ownerId) ?? null;
+  }, [isDraft, note, otherWorkspaceLookup, noteId, activeWorkspaceId, workspaces]);
+
+  useEffect(() => {
+    if (isDraft || note || !userId) return;
+    let active = true;
+    void getLocalDb()
+      .notes.get(noteId)
+      .then((dbNote) => {
+        if (!active) return;
+        const ownerId =
+          dbNote &&
+          !dbNote.deleted_at &&
+          dbNote.user_id === userId &&
+          dbNote.workspace_id !== activeWorkspaceId
+            ? dbNote.workspace_id
+            : null;
+        setOtherWorkspaceLookup({
+          noteId,
+          activeWorkspaceId,
+          ownerId,
+        });
+      });
+    return () => {
+      active = false;
+    };
+  }, [isDraft, note, noteId, userId, activeWorkspaceId]);
   const pages = useMemo(
     () =>
       isDraft
@@ -213,6 +260,43 @@ export function NoteDetailClient({ noteId }: { noteId: string }) {
   }, [handleManualSave]);
 
   if (!isDraft && !note) {
+    if (otherWorkspaceOwner) {
+      return (
+        <div className="mx-auto max-w-lg rounded-[20px] border border-hairline bg-surface p-8 sm:p-10 text-center space-y-4">
+          <span className="mx-auto inline-flex h-11 w-11 items-center justify-center rounded-[12px] bg-selected text-brand">
+            <FileText className="h-5 w-5" />
+          </span>
+          <div className="space-y-1.5">
+            <h2 className="font-heading text-[18px] font-bold text-ink">
+              This note is in {otherWorkspaceOwner.name}
+            </h2>
+            <p className="text-[13.5px] leading-relaxed text-ink-secondary">
+              Switch to <strong className="text-ink">{otherWorkspaceOwner.name}</strong> to view or edit it. Notes stay separate across workspaces.
+            </p>
+          </div>
+          <div className="flex flex-col sm:flex-row items-center justify-center gap-2.5 pt-1">
+            <button
+              type="button"
+              onClick={() => {
+                void switchWorkspace(otherWorkspaceOwner.id).then((ws) => {
+                  if (ws) toast.success(`Switched to ${ws.name}`);
+                });
+              }}
+              className="inline-flex h-10 items-center justify-center rounded-[11px] bg-brand px-4 font-heading text-[13.5px] font-semibold text-white hover:bg-brand-hover cursor-pointer"
+            >
+              Switch to {otherWorkspaceOwner.name}
+            </button>
+            <Link
+              href="/notes"
+              className="inline-flex h-10 items-center gap-1.5 rounded-[11px] border border-hairline bg-surface px-4 font-heading text-[13.5px] font-semibold text-ink-secondary hover:bg-subtle"
+            >
+              <ArrowLeft className="h-4 w-4" /> Back to Notes
+            </Link>
+          </div>
+        </div>
+      );
+    }
+
     return (
       <div className="mx-auto max-w-lg rounded-[20px] border border-hairline bg-surface p-10 text-center space-y-3">
         <span className="mx-auto inline-flex h-11 w-11 items-center justify-center rounded-[12px] bg-selected text-brand">
@@ -220,7 +304,7 @@ export function NoteDetailClient({ noteId }: { noteId: string }) {
         </span>
         <h2 className="font-heading text-[18px] font-bold text-ink">Note not found</h2>
         <p className="text-[13.5px] text-ink-muted">
-          This note may have been deleted or hasn&apos;t synced yet.
+          This note may have been deleted, belongs to another workspace, or hasn&apos;t synced yet.
         </p>
         <Link
           href="/notes"

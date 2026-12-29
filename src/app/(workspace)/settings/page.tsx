@@ -5,17 +5,21 @@ import { useRouter } from "next/navigation";
 import { useState, useSyncExternalStore } from "react";
 import {
   Bell,
+  BriefcaseBusiness,
   Check,
   Database,
   Globe,
   Info,
   KeyRound,
+  Layers,
   LogOut,
   Pencil,
+  Plus,
   RefreshCw,
   Shield,
   Trash2,
   User,
+  UserRound,
   X,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -34,6 +38,7 @@ import {
   type NativeAlarmPermissions,
 } from "@/lib/native-alarms";
 import { requestPushPermissionAndSubscribe } from "@/lib/push";
+import { PEBBLE_APP_VERSION } from "@/lib/app-release";
 import { apiUrl } from "@/lib/routes";
 import { createClient } from "@/lib/supabase/client";
 import { useWorkspaceStore } from "@/store/workspace";
@@ -44,13 +49,15 @@ import {
   formatTimeByPref,
   getInitials,
 } from "@/lib/utils";
-import type { DateFormatOption, TimeFormatOption } from "@/types/database";
+import type { DateFormatOption, TimeFormatOption, Workspace, WorkspaceType } from "@/types/database";
 
 export default function SettingsPage() {
   const router = useRouter();
   const userId = useWorkspaceStore((s) => s.userId);
   const userEmail = useWorkspaceStore((s) => s.userEmail);
   const profile = useWorkspaceStore((s) => s.profile);
+  const workspaces = useWorkspaceStore((s) => s.workspaces);
+  const activeWorkspaceId = useWorkspaceStore((s) => s.activeWorkspaceId);
   const notes = useWorkspaceStore((s) => s.notes);
   const todos = useWorkspaceStore((s) => s.todos);
   const alarms = useWorkspaceStore((s) => s.alarms);
@@ -59,6 +66,10 @@ export default function SettingsPage() {
   const lastSyncedAt = useWorkspaceStore((s) => s.lastSyncedAt);
   const pendingCount = useWorkspaceStore((s) => s.pendingCount);
   const updateProfile = useWorkspaceStore((s) => s.updateProfile);
+  const switchWorkspace = useWorkspaceStore((s) => s.switchWorkspace);
+  const updateWorkspace = useWorkspaceStore((s) => s.updateWorkspace);
+  const deleteWorkspace = useWorkspaceStore((s) => s.deleteWorkspace);
+  const setCreateWorkspaceOpen = useWorkspaceStore((s) => s.setCreateWorkspaceOpen);
   const syncNow = useWorkspaceStore((s) => s.syncNow);
   const resetWorkspace = useWorkspaceStore((s) => s.resetWorkspace);
 
@@ -86,6 +97,50 @@ export default function SettingsPage() {
   const [deleting, setDeleting] = useState(false);
   const [signOutOpen, setSignOutOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
+  const [editingWorkspaceId, setEditingWorkspaceId] = useState<string | null>(null);
+  const [wsNameDraft, setWsNameDraft] = useState("");
+  const [wsTypeDraft, setWsTypeDraft] = useState<WorkspaceType>("personal");
+  const [savingWorkspace, setSavingWorkspace] = useState(false);
+  const [workspaceToDelete, setWorkspaceToDelete] = useState<Workspace | null>(null);
+  const [deletingWorkspace, setDeletingWorkspace] = useState(false);
+
+  const startEditWorkspace = (ws: Workspace) => {
+    setEditingWorkspaceId(ws.id);
+    setWsNameDraft(ws.name);
+    setWsTypeDraft(ws.type === "work" ? "work" : "personal");
+  };
+
+  const handleSaveWorkspace = async (e: React.FormEvent, id: string) => {
+    e.preventDefault();
+    const clean = wsNameDraft.trim();
+    if (!clean || clean.length > 60) {
+      toast.error("Enter a workspace name of up to 60 characters.");
+      return;
+    }
+    setSavingWorkspace(true);
+    try {
+      await updateWorkspace(id, { name: clean, type: wsTypeDraft });
+      setEditingWorkspaceId(null);
+      toast.success("Workspace updated");
+    } finally {
+      setSavingWorkspace(false);
+    }
+  };
+
+  const handleConfirmDeleteWorkspace = async () => {
+    if (!workspaceToDelete) return;
+    setDeletingWorkspace(true);
+    try {
+      const removedName = workspaceToDelete.name;
+      await deleteWorkspace(workspaceToDelete.id);
+      setWorkspaceToDelete(null);
+      toast.success(`Deleted "${removedName}"`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not delete workspace.");
+    } finally {
+      setDeletingWorkspace(false);
+    }
+  };
 
   const handleStartEditName = () => {
     setFullNameDraft(profile?.full_name ?? "");
@@ -276,6 +331,181 @@ export default function SettingsPage() {
             <KeyRound className="h-3.5 w-3.5" />
             Change Password
           </Button>
+        </div>
+      </section>
+
+      {/* Workspaces */}
+      <section
+        id="workspaces"
+        className="rounded-[18px] border border-hairline bg-surface p-5 sm:p-6 space-y-4 scroll-mt-20"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="space-y-0.5">
+            <div className="flex items-center gap-2.5">
+              <Layers className="h-4 w-4 text-brand" />
+              <h3 className="font-heading text-[16px] font-bold text-ink">Workspaces</h3>
+              <span className="rounded-full bg-subtle px-2.5 py-0.5 font-mono text-[11px] font-semibold text-ink-secondary tabular-nums">
+                {workspaces.length} / 3
+              </span>
+            </div>
+            <p className="text-[12.5px] text-ink-muted">
+              Keep personal and work notes, tasks, events, and alarms completely separate.
+            </p>
+          </div>
+          <Button
+            size="sm"
+            variant="soft"
+            disabled={workspaces.length >= 3}
+            onClick={() => setCreateWorkspaceOpen(true)}
+          >
+            <Plus className="h-3.5 w-3.5" />
+            New Workspace
+          </Button>
+        </div>
+
+        <div className="space-y-2.5">
+          {workspaces.map((ws) => {
+            const isActive = ws.id === activeWorkspaceId;
+            const isEditing = editingWorkspaceId === ws.id;
+            const WsIcon = ws.type === "work" ? BriefcaseBusiness : UserRound;
+
+            return (
+              <div
+                key={ws.id}
+                className={cn(
+                  "rounded-[14px] border p-3.5 transition-colors",
+                  isActive
+                    ? "border-brand-tint-mid bg-selected/35"
+                    : "border-hairline bg-canvas"
+                )}
+              >
+                {isEditing ? (
+                  <form
+                    onSubmit={(e) => void handleSaveWorkspace(e, ws.id)}
+                    className="space-y-3"
+                  >
+                    <div className="flex flex-col sm:flex-row gap-2">
+                      <input
+                        type="text"
+                        autoFocus
+                        maxLength={60}
+                        value={wsNameDraft}
+                        onChange={(e) => setWsNameDraft(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Escape") setEditingWorkspaceId(null);
+                        }}
+                        aria-label="Workspace name"
+                        className="h-9 flex-1 rounded-[9px] border border-brand bg-surface px-3 text-[13.5px] font-semibold text-ink focus:outline-none focus:ring-2 focus:ring-brand/15"
+                      />
+                      <div className="inline-flex rounded-[9px] border border-hairline bg-surface p-0.5 shrink-0">
+                        {(["personal", "work"] as const).map((t) => (
+                          <button
+                            key={t}
+                            type="button"
+                            onClick={() => setWsTypeDraft(t)}
+                            className={cn(
+                              "inline-flex items-center gap-1 rounded-[7px] px-2.5 py-1 font-heading text-[12px] font-semibold cursor-pointer",
+                              wsTypeDraft === t
+                                ? "bg-selected text-brand"
+                                : "text-ink-secondary hover:text-ink"
+                            )}
+                          >
+                            {t === "work" ? (
+                              <BriefcaseBusiness className="h-3.5 w-3.5" />
+                            ) : (
+                              <UserRound className="h-3.5 w-3.5" />
+                            )}
+                            <span className="capitalize">{t}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="flex items-center justify-end gap-2">
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        disabled={savingWorkspace}
+                        onClick={() => setEditingWorkspaceId(null)}
+                      >
+                        Cancel
+                      </Button>
+                      <Button type="submit" size="sm" loading={savingWorkspace}>
+                        Save
+                      </Button>
+                    </div>
+                  </form>
+                ) : (
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0 flex-1">
+                      <span
+                        className={cn(
+                          "inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-[11px]",
+                          isActive
+                            ? "bg-surface text-brand border border-brand-tint-mid"
+                            : "bg-surface text-ink-secondary border border-hairline"
+                        )}
+                      >
+                        <WsIcon className="h-4.5 w-4.5" />
+                      </span>
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <p className="truncate font-heading text-[14.5px] font-bold text-ink">
+                            {ws.name}
+                          </p>
+                          {isActive && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-brand px-2 py-0.5 font-heading text-[10.5px] font-semibold text-white">
+                              Active
+                            </span>
+                          )}
+                        </div>
+                        <p className="mt-0.5 text-[12px] text-ink-secondary">
+                          <span className="capitalize">{ws.type}</span> · Created{" "}
+                          {formatDateByPref(ws.created_at, dateFormat, profile?.timezone)}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {!isActive && (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          onClick={() => {
+                            void switchWorkspace(ws.id).then((switched) => {
+                              if (switched) toast.success(`Switched to ${switched.name}`);
+                            });
+                          }}
+                        >
+                          Switch
+                        </Button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => startEditWorkspace(ws)}
+                        aria-label={`Rename ${ws.name}`}
+                        title="Rename or change type"
+                        className="inline-flex h-8 w-8 items-center justify-center rounded-[8px] border border-hairline bg-surface text-ink-secondary hover:bg-subtle hover:text-ink cursor-pointer"
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                      </button>
+                      {workspaces.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => setWorkspaceToDelete(ws)}
+                          aria-label={`Delete ${ws.name}`}
+                          title="Delete workspace"
+                          className="inline-flex h-8 w-8 items-center justify-center rounded-[8px] border border-hairline bg-surface text-ink-muted hover:border-[#FECDD3] hover:bg-[#FFF1F2] hover:text-[#E11D48] cursor-pointer"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })}
         </div>
       </section>
 
@@ -546,7 +776,9 @@ export default function SettingsPage() {
           <h3 className="font-heading text-[16px] font-bold text-ink">Application</h3>
         </div>
         <div className="flex flex-wrap items-center justify-between gap-3 text-[13.5px]">
-          <span className="text-ink-secondary">Pebble by TrexaSoft · Version 1.0.0</span>
+          <span className="text-ink-secondary">
+            Pebble by TrexaSoft · Version {PEBBLE_APP_VERSION}
+          </span>
           <div className="flex items-center gap-4">
             <Link href="/privacy" className="font-medium text-brand hover:underline">
               Privacy Policy
@@ -647,6 +879,16 @@ export default function SettingsPage() {
         loading={signingOut}
         onConfirm={() => void handleSignOut()}
         onCancel={() => setSignOutOpen(false)}
+      />
+
+      <ConfirmDialog
+        open={Boolean(workspaceToDelete)}
+        title={`Delete "${workspaceToDelete?.name ?? ""}"?`}
+        description="All notes, pages, to-dos, calendar events, and alarms in this workspace will be permanently deleted. Other workspaces will not be affected."
+        confirmLabel="Delete Workspace"
+        loading={deletingWorkspace}
+        onConfirm={() => void handleConfirmDeleteWorkspace()}
+        onCancel={() => setWorkspaceToDelete(null)}
       />
     </div>
   );

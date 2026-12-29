@@ -57,6 +57,7 @@ const MONTH_NAMES_SHORT = [
 function CalendarPageInner() {
   const searchParams = useSearchParams();
   const userId = useWorkspaceStore((s) => s.userId);
+  const activeWorkspaceId = useWorkspaceStore((s) => s.activeWorkspaceId);
   const hydrated = useWorkspaceStore((s) => s.hydrated);
 
   const rawDate = searchParams.get("date");
@@ -80,8 +81,9 @@ function CalendarPageInner() {
 
   return (
     <CalendarView
-      key={`${userId ?? "anon"}:${urlDate ?? ""}:${urlEventId ?? ""}`}
+      key={`${userId ?? "anon"}:${activeWorkspaceId ?? "none"}:${urlDate ?? ""}:${urlEventId ?? ""}`}
       userId={userId}
+      workspaceId={activeWorkspaceId}
       urlDate={urlDate}
       urlEventId={urlEventId}
     />
@@ -121,10 +123,12 @@ const EMPTY_DAY_ITEMS: DayCellItems = {
 
 function CalendarView({
   userId,
+  workspaceId,
   urlDate,
   urlEventId,
 }: {
   userId: string | null;
+  workspaceId: string | null;
   urlDate: string | null;
   urlEventId: string | null;
 }) {
@@ -154,7 +158,7 @@ function CalendarView({
     return todayKey;
   }, [urlDate, initialMatchedEvent, tz, todayKey]);
 
-  const [prefs, setPrefs] = useState(() => loadCalendarPrefs(userId));
+  const [prefs, setPrefs] = useState(() => loadCalendarPrefs(userId, workspaceId));
   const [selectedDateKey, setSelectedDateKey] = useState(initialSelectedDate);
   const [cursor, setCursor] = useState(() =>
     getMonthFromDateKey(initialSelectedDate)
@@ -178,7 +182,7 @@ function CalendarView({
   const updatePrefs = (patch: Partial<typeof prefs>) => {
     setPrefs((prev) => {
       const next = { ...prev, ...patch };
-      saveCalendarPrefs(userId, next);
+      saveCalendarPrefs(userId, next, workspaceId);
       return next;
     });
   };

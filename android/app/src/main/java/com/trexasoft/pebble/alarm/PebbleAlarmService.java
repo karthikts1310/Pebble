@@ -77,9 +77,10 @@ public class PebbleAlarmService extends Service {
         currentRingingAlarmId = alarmId;
 
         String title = alarm.optString("title", "Alarm");
+        String workspaceName = alarm.optString("workspaceName", "");
         String clockLabel = alarm.optString("clockLabel", "");
         String recurrenceLabel = alarm.optString("recurrenceLabel", "Alarm");
-        String soundPreset = alarm.optString("soundPreset", "pulse");
+        String soundPreset = alarm.optString("soundPreset", "fresh");
         int snoozeMinutes = Math.max(1, alarm.optInt("snoozeMinutes", 10));
         int repeatIntervalMins = Math.max(0, alarm.optInt("repeatIntervalMins", 5));
         int retryCount = Math.max(0, alarm.optInt("retryCount", 0));
@@ -87,6 +88,7 @@ public class PebbleAlarmService extends Service {
         Notification notification = buildRingingNotification(
             alarmId,
             title,
+            workspaceName,
             clockLabel,
             recurrenceLabel,
             snoozeMinutes,
@@ -224,6 +226,7 @@ public class PebbleAlarmService extends Service {
     private Notification buildRingingNotification(
         String alarmId,
         String title,
+        String workspaceName,
         String clockLabel,
         String recurrenceLabel,
         int snoozeMinutes,
@@ -232,7 +235,8 @@ public class PebbleAlarmService extends Service {
         String header = retryCount > 0
             ? "Missed Alarm (" + retryCount + "/" + PebbleAlarmStore.MAX_RETRIES + "): " + title
             : "Alarm: " + title;
-        String body = clockLabel.isEmpty() ? recurrenceLabel : clockLabel + " · " + recurrenceLabel;
+        String baseBody = clockLabel.isEmpty() ? recurrenceLabel : clockLabel + " · " + recurrenceLabel;
+        String body = workspaceName.isEmpty() ? baseBody : workspaceName + " · " + baseBody;
 
         PendingIntent openPi = buildOpenAppIntent(alarmId);
         PendingIntent snoozePi = buildActionIntent(PebbleAlarmReceiver.ACTION_SNOOZE, alarmId, snoozeMinutes, 101);
@@ -282,8 +286,10 @@ public class PebbleAlarmService extends Service {
     }
 
     private void startSoundLoop(String soundPreset) {
-        int rawRes = R.raw.pebble_pulse;
-        if ("chime".equals(soundPreset)) rawRes = R.raw.pebble_chime;
+        int rawRes = R.raw.pebble_fresh;
+        if ("soft".equals(soundPreset)) rawRes = R.raw.pebble_soft;
+        else if ("pulse".equals(soundPreset)) rawRes = R.raw.pebble_pulse;
+        else if ("chime".equals(soundPreset)) rawRes = R.raw.pebble_chime;
         else if ("bell".equals(soundPreset)) rawRes = R.raw.pebble_bell;
 
         MediaPlayer mp = null;

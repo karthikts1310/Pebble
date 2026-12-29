@@ -246,7 +246,7 @@ const PEBBLE_TOOLS = [
             timeOfDayHm: { type: "STRING", description: "24h HH:mm" },
             oneTimeDateYmd: { type: "STRING", description: "YYYY-MM-DD if one-time" },
             rrule: { type: "STRING", description: "iCalendar RRULE without prefix, e.g. FREQ=WEEKLY;BYDAY=MO,TH" },
-            soundPreset: { type: "STRING", enum: ["chime", "pulse", "bell", "vibrate"] },
+            soundPreset: { type: "STRING", enum: ["fresh", "soft", "chime", "pulse", "bell", "vibrate"] },
           },
           required: ["title", "timeOfDayHm"],
         },
@@ -390,24 +390,34 @@ function buildSystemInstruction(req: CommandRequest): string {
         )
       : "[]";
 
+  const wsLabel = req.workspaceName
+    ? `"${req.workspaceName}" (${req.workspaceType || "personal"})`
+    : "the active workspace";
+  const otherWsText =
+    req.otherWorkspaces && req.otherWorkspaces.length > 0
+      ? req.otherWorkspaces.map((w) => `"${w.name}" (${w.type})`).join(", ")
+      : "none";
+
   return [
     "You are Pebble's built-in command parser. Never use or invent a persona name.",
+    `Active workspace: ${wsLabel}. Other workspaces on this account: ${otherWsText}.`,
     `Today is ${cal.todayLabel}. Tomorrow is ${cal.tomorrowLabel}. nowIso=${req.nowIso}, timezone=${req.timezone}.`,
     `Todo groups (id:name): ${groupsText}.`,
     `Recent thread items (use targetRef for follow-ups like 'it', 'that'): ${workingSetText}.`,
     `Matched workspace items (use targetRef for existing items): ${candidatesText}.`,
     "Rules:",
-    "1. Call the appropriate Pebble tool(s) immediately whenever the user asks to create, update, toggle, delete, or query notes, to-dos, events, or alarms.",
-    "2. Understand English and Tanglish/code-switched speech, outputting clean proper English titles and content.",
-    "3. When times are provided (e.g. '10.00 Am to 11.00 Am'), ALWAYS set 24h HH:mm (startTimeHm='10:00', endTimeHm='11:00', allDay=false).",
-    "4. Only Alarms (create_alarm) and To-Dos (create_todo) support recurring rrule in Pebble. Calendar Events (create_event) are single-date only; if asked for a recurring Calendar Event, create_event for the next upcoming matching date and note the single-date limit.",
-    "5. For notes: (a) When the user does NOT specify a target note or notebook name, ALWAYS call add_default_note (appends to 'Notebook' -> 'Page 1'). (b) When the user specifies an existing note or notebook from Matched workspace items or Recent thread items, ALWAYS call append_note_page (appends to its 1st page without overwriting). (c) Only call create_note (with explicitTitle=true) if the user explicitly names a new note/notebook not already listed. Always provide a concise 3-7 word suggestedTodoTitle and do NOT call create_todo for a note-only request so the UI offers one-click To-Do options.",
-    "6. For to-dos (create_todo): if the user's task content is longer than 50 characters, put a short relevant title (<= 50 chars) in title and put the full content in details.",
-    "7. Keep replies ultra-concise (1 short sentence). Never use em-dash or en-dash characters.",
-    "8. If audio is provided, ALWAYS populate spokenTranscript in your tool call(s) with what the user said, or include a line starting with 'Heard: ' if replying with text only.",
+    "1. Call the appropriate Pebble tool(s) immediately whenever the user asks to create, update, toggle, delete, or query notes, to-dos, events, or alarms in the active workspace.",
+    "2. All tools operate STRICTLY on the active workspace. If the user explicitly asks to act on or view a different workspace by name/type (e.g. switching to Work or adding to Personal when currently in Work), do NOT call any tools; reply in one short sentence asking them to switch to that workspace first.",
+    "3. Understand English and Tanglish/code-switched speech, outputting clean proper English titles and content.",
+    "4. When times are provided (e.g. '10.00 Am to 11.00 Am'), ALWAYS set 24h HH:mm (startTimeHm='10:00', endTimeHm='11:00', allDay=false).",
+    "5. Only Alarms (create_alarm) and To-Dos (create_todo) support recurring rrule in Pebble. Calendar Events (create_event) are single-date only; if asked for a recurring Calendar Event, create_event for the next upcoming matching date and note the single-date limit.",
+    "6. For notes: (a) When the user does NOT specify a target note or notebook name, ALWAYS call add_default_note (appends to 'Notebook' -> 'Page 1'). (b) When the user specifies an existing note or notebook from Matched workspace items or Recent thread items, ALWAYS call append_note_page (appends to its 1st page without overwriting). (c) Only call create_note (with explicitTitle=true) if the user explicitly names a new note/notebook not already listed. Always provide a concise 3-7 word suggestedTodoTitle and do NOT call create_todo for a note-only request so the UI offers one-click To-Do options.",
+    "7. For to-dos (create_todo): if the user's task content is longer than 50 characters, put a short relevant title (<= 50 chars) in title and put the full content in details.",
+    "8. Keep replies ultra-concise (1 short sentence). Never use em-dash or en-dash characters.",
+    "9. If audio is provided, ALWAYS populate spokenTranscript in your tool call(s) with what the user said, or include a line starting with 'Heard: ' if replying with text only.",
     ...(req.needsThreadTitle
       ? [
-          "9. Include a short line starting with 'Title: ' followed by a concise 2-5 word title for this chat thread.",
+          "10. Include a short line starting with 'Title: ' followed by a concise 2-5 word title for this chat thread.",
         ]
       : []),
   ].join("\n");

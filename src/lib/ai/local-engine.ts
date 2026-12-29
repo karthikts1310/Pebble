@@ -1,4 +1,4 @@
-import { normalizeTimeOfDay } from "@/lib/alarms";
+import { DEFAULT_ALARM_SOUND_PRESET, normalizeTimeOfDay } from "@/lib/alarms";
 import {
   appendNodesToTiptapDoc,
   insertLinkedTaskItemInTiptapDoc,
@@ -1425,7 +1425,7 @@ export function executeCommandActions(params: {
         timeOfDay: act.timeOfDayHm,
         oneTimeDate: act.rrule ? null : act.oneTimeDateYmd ?? null,
         rrule: act.rrule ?? null,
-        soundPreset: act.soundPreset ?? "pulse",
+        soundPreset: act.soundPreset ?? DEFAULT_ALARM_SOUND_PRESET,
       });
       if (!created) continue;
       const ref = nextShortRef("a", workingSet);

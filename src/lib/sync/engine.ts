@@ -8,10 +8,12 @@ import type {
   Profile,
   Todo,
   TodoGroup,
+  Workspace,
 } from "@/types/database";
 
 const TABLE_ORDER: SyncTableName[] = [
   "profiles",
+  "workspaces",
   "notes",
   "note_pages",
   "todo_groups",
@@ -19,6 +21,15 @@ const TABLE_ORDER: SyncTableName[] = [
   "alarms",
   "calendar_events",
 ];
+
+const WORKSPACE_OWNED_TABLES = new Set<SyncTableName>([
+  "notes",
+  "note_pages",
+  "todo_groups",
+  "todos",
+  "alarms",
+  "calendar_events",
+]);
 
 let activeSync: Promise<SyncResult> | null = null;
 
@@ -35,6 +46,33 @@ export async function runSyncCycle(userId: string): Promise<SyncResult> {
     activeSync = null;
   });
   return activeSync;
+}
+
+async function resolveDefaultRemoteWorkspaceId(
+  userId: string,
+  supabase: ReturnType<typeof createClient>
+): Promise<string | null> {
+  const db = getLocalDb();
+  const localWorkspaces = await db.workspaces.where("user_id").equals(userId).toArray();
+  const activeLocal = localWorkspaces
+    .filter((w) => !w.deleted_at)
+    .sort((a, b) => a.created_at.localeCompare(b.created_at));
+  if (activeLocal[0]?.id) return activeLocal[0].id;
+
+  const { data } = await supabase
+    .from("workspaces")
+    .select("*")
+    .eq("user_id", userId)
+    .is("deleted_at", null)
+    .order("created_at", { ascending: true })
+    .limit(1);
+
+  const remoteFirst = (data as Workspace[] | null)?.[0];
+  if (remoteFirst) {
+    await db.workspaces.put(remoteFirst);
+    return remoteFirst.id;
+  }
+  return null;
 }
 
 async function executeSync(userId: string): Promise<SyncResult> {
@@ -61,10 +99,29 @@ async function executeSync(userId: string): Promise<SyncResult> {
       (a, b) => TABLE_ORDER.indexOf(a.table) - TABLE_ORDER.indexOf(b.table)
     );
 
+    const hasLegacyQueuedItems = queueItems.some(
+      (item) => WORKSPACE_OWNED_TABLES.has(item.table) && !item.payload.workspace_id
+    );
+    let fallbackWorkspaceId: string | null = null;
+    if (hasLegacyQueuedItems) {
+      fallbackWorkspaceId = await resolveDefaultRemoteWorkspaceId(userId, supabase);
+    }
+
     for (const item of queueItems) {
+      const payloadToSend =
+        WORKSPACE_OWNED_TABLES.has(item.table) && !item.payload.workspace_id && fallbackWorkspaceId
+          ? { ...item.payload, workspace_id: fallbackWorkspaceId }
+          : item.payload;
+
+      if (payloadToSend !== item.payload) {
+        const tbl = db.table<Record<string, unknown>, string>(item.table);
+        await tbl.update(item.record_id, { workspace_id: fallbackWorkspaceId });
+        await db.sync_queue.update(item.id, { payload: payloadToSend });
+      }
+
       const { error } = await supabase
         .from(item.table)
-        .upsert(item.payload as never, { onConflict: "id" });
+        .upsert(payloadToSend as never, { onConflict: "id" });
 
       if (error) {
         const current = await db.sync_queue.get(item.id);
@@ -86,36 +143,50 @@ async function executeSync(userId: string): Promise<SyncResult> {
     const pendingKeys = new Set(remainingQueue.map((q) => q.id));
 
     // 2. Pull incremental deltas from Supabase.
-    //    If local workspace tables are empty (e.g. fresh cache or interrupted sign-out),
-    //    force a full pull (since = null) so existing cloud data is never skipped.
+    //    If local workspace tables are empty OR any local records lack `workspace_id`,
+    //    force a full pull (since = null) so existing cloud data & workspace associations are never skipped.
     const metaKey = `last_synced_at:${userId}`;
     const [
       lastMeta,
       localProfile,
-      localNotesCount,
-      localPagesCount,
-      localGroupsCount,
-      localTodosCount,
-      localAlarmsCount,
-      localEventsCount,
+      localWorkspacesCount,
+      localNotes,
+      localPages,
+      localGroups,
+      localTodos,
+      localAlarms,
+      localEvents,
     ] = await Promise.all([
       db.meta.get(metaKey),
       db.profiles.get(userId),
-      db.notes.where("user_id").equals(userId).count(),
-      db.note_pages.where("user_id").equals(userId).count(),
-      db.todo_groups.where("user_id").equals(userId).count(),
-      db.todos.where("user_id").equals(userId).count(),
-      db.alarms.where("user_id").equals(userId).count(),
-      db.calendar_events.where("user_id").equals(userId).count(),
+      db.workspaces.where("user_id").equals(userId).count(),
+      db.notes.where("user_id").equals(userId).toArray(),
+      db.note_pages.where("user_id").equals(userId).toArray(),
+      db.todo_groups.where("user_id").equals(userId).toArray(),
+      db.todos.where("user_id").equals(userId).toArray(),
+      db.alarms.where("user_id").equals(userId).toArray(),
+      db.calendar_events.where("user_id").equals(userId).toArray(),
     ]);
+
+    const hasMissingWorkspaceId =
+      localNotes.some((r) => !r.workspace_id) ||
+      localPages.some((r) => !r.workspace_id) ||
+      localGroups.some((r) => !r.workspace_id) ||
+      localTodos.some((r) => !r.workspace_id) ||
+      localAlarms.some((r) => !r.workspace_id) ||
+      localEvents.some((r) => !r.workspace_id);
+
     const hasLocalWorkspaceData =
-      localNotesCount > 0 ||
-      localPagesCount > 0 ||
-      localGroupsCount > 0 ||
-      localTodosCount > 0 ||
-      localAlarmsCount > 0 ||
-      localEventsCount > 0;
+      localWorkspacesCount > 0 &&
+      !hasMissingWorkspaceId &&
+      (localNotes.length > 0 ||
+        localPages.length > 0 ||
+        localGroups.length > 0 ||
+        localTodos.length > 0 ||
+        localAlarms.length > 0 ||
+        localEvents.length > 0);
     const since = hasLocalWorkspaceData ? lastMeta?.value ?? null : null;
+    const workspacesSince = localWorkspacesCount > 0 ? lastMeta?.value ?? null : null;
     const syncTimestamp = new Date().toISOString();
 
     const safeMerge = async <T extends { id: string; updated_at: string }>(
@@ -130,7 +201,12 @@ async function executeSync(userId: string): Promise<SyncResult> {
           continue; // Never overwrite a record with unsynced local changes
         }
         const local = await tbl.get(remote.id);
-        if (!local || remote.updated_at >= local.updated_at) {
+        if (
+          !local ||
+          remote.updated_at >= local.updated_at ||
+          (WORKSPACE_OWNED_TABLES.has(table) &&
+            !(local as unknown as { workspace_id?: string }).workspace_id)
+        ) {
           toWrite.push(remote);
         }
       }
@@ -147,8 +223,17 @@ async function executeSync(userId: string): Promise<SyncResult> {
       if (data?.length) await safeMerge<Profile>("profiles", data as Profile[]);
     };
 
+    const pullWorkspaces = async () => {
+      const q = supabase.from("workspaces").select("*").eq("user_id", userId);
+      const { data, error } = await (workspacesSince ? q.gt("updated_at", workspacesSince) : q);
+      if (error) throw error;
+      if (data?.length) {
+        await safeMerge<Workspace>("workspaces", data as Workspace[]);
+      }
+    };
+
     const pullTable = async <T extends { id: string; updated_at: string }>(
-      table: Exclude<SyncTableName, "profiles">
+      table: Exclude<SyncTableName, "profiles" | "workspaces">
     ) => {
       const q = supabase.from(table).select("*").eq("user_id", userId);
       const { data, error } = await (since ? q.gt("updated_at", since) : q);
@@ -160,6 +245,7 @@ async function executeSync(userId: string): Promise<SyncResult> {
 
     await Promise.all([
       pullProfiles(),
+      pullWorkspaces(),
       pullTable<Note>("notes"),
       pullTable<NotePage>("note_pages"),
       pullTable<TodoGroup>("todo_groups"),
@@ -167,6 +253,48 @@ async function executeSync(userId: string): Promise<SyncResult> {
       pullTable<Alarm>("alarms"),
       pullTable<CalendarEvent>("calendar_events"),
     ]);
+
+    // Clean up any locally soft-deleted workspace records
+    const allWorkspaces = await db.workspaces.where("user_id").equals(userId).toArray();
+    const deletedWorkspaceIds = allWorkspaces.filter((w) => w.deleted_at).map((w) => w.id);
+    if (deletedWorkspaceIds.length > 0) {
+      for (const wid of deletedWorkspaceIds) {
+        await Promise.all([
+          db.notes.where("workspace_id").equals(wid).delete(),
+          db.note_pages.where("workspace_id").equals(wid).delete(),
+          db.todo_groups.where("workspace_id").equals(wid).delete(),
+          db.todos.where("workspace_id").equals(wid).delete(),
+          db.alarms.where("workspace_id").equals(wid).delete(),
+          db.calendar_events.where("workspace_id").equals(wid).delete(),
+        ]);
+      }
+    }
+
+    // Backfill any un-migrated local records that existed offline prior to workspace rollout
+    const activeFirstWorkspace = allWorkspaces
+      .filter((w) => !w.deleted_at)
+      .sort((a, b) => a.created_at.localeCompare(b.created_at))[0];
+    if (activeFirstWorkspace && hasMissingWorkspaceId) {
+      const wid = activeFirstWorkspace.id;
+      const fixMissing = async <T extends { id: string; workspace_id?: string }>(
+        table: Exclude<SyncTableName, "profiles" | "workspaces">
+      ) => {
+        const tbl = db.table<T, string>(table);
+        const rows = await tbl.where("user_id").equals(userId).toArray();
+        const missing = rows.filter((r) => !r.workspace_id);
+        if (missing.length) {
+          await tbl.bulkPut(missing.map((r) => ({ ...r, workspace_id: wid })));
+        }
+      };
+      await Promise.all([
+        fixMissing<Note>("notes"),
+        fixMissing<NotePage>("note_pages"),
+        fixMissing<TodoGroup>("todo_groups"),
+        fixMissing<Todo>("todos"),
+        fixMissing<Alarm>("alarms"),
+        fixMissing<CalendarEvent>("calendar_events"),
+      ]);
+    }
 
     // Only advance `last_synced_at` when no newer edits remain queued
     const pendingCount = remainingQueue.length;

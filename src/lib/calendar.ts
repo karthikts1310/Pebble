@@ -23,10 +23,16 @@ export const DEFAULT_CALENDAR_PREFS: CalendarPagePrefs = {
   showCompleted: false,
 };
 
-export function loadCalendarPrefs(userId: string | null): CalendarPagePrefs {
+export function loadCalendarPrefs(
+  userId: string | null,
+  workspaceId?: string | null
+): CalendarPagePrefs {
   if (typeof window === "undefined" || !userId) return DEFAULT_CALENDAR_PREFS;
   try {
-    const raw = window.localStorage.getItem(`pebble_calendar_prefs:${userId}`);
+    const raw =
+      (workspaceId
+        ? window.localStorage.getItem(`pebble_calendar_prefs:${userId}:${workspaceId}`)
+        : null) ?? window.localStorage.getItem(`pebble_calendar_prefs:${userId}`);
     if (!raw) return DEFAULT_CALENDAR_PREFS;
     const parsed = JSON.parse(raw) as Partial<CalendarPagePrefs>;
     return {
@@ -38,13 +44,17 @@ export function loadCalendarPrefs(userId: string | null): CalendarPagePrefs {
   }
 }
 
-export function saveCalendarPrefs(userId: string | null, prefs: CalendarPagePrefs) {
+export function saveCalendarPrefs(
+  userId: string | null,
+  prefs: CalendarPagePrefs,
+  workspaceId?: string | null
+) {
   if (typeof window === "undefined" || !userId) return;
   try {
-    window.localStorage.setItem(
-      `pebble_calendar_prefs:${userId}`,
-      JSON.stringify(prefs)
-    );
+    const key = workspaceId
+      ? `pebble_calendar_prefs:${userId}:${workspaceId}`
+      : `pebble_calendar_prefs:${userId}`;
+    window.localStorage.setItem(key, JSON.stringify(prefs));
   } catch {
     // ignore storage errors
   }

@@ -17,6 +17,7 @@ import type { Alarm, SoundPreset, TimeFormatOption } from "@/types/database";
 export interface NativeAlarmPayload {
   id: string;
   title: string;
+  workspaceName?: string;
   clockLabel: string;
   recurrenceLabel: string;
   soundPreset: SoundPreset;
@@ -139,6 +140,7 @@ export async function syncNativeAlarms(
     timeFormat: TimeFormatOption;
     soundEnabled: boolean;
     vibrationEnabled: boolean;
+    workspaceNames?: Record<string, string>;
   }
 ): Promise<void> {
   if (!isNativeAndroid()) return;
@@ -151,6 +153,7 @@ export async function syncNativeAlarms(
       payloads.push({
         id: alarm.id,
         title: alarm.title,
+        workspaceName: opts.workspaceNames?.[alarm.workspace_id] || undefined,
         clockLabel: formatTimeOfDay(alarm.time_of_day, opts.timeFormat),
         recurrenceLabel: describeRrule(alarm.rrule),
         soundPreset: ((alarm.sound_preset as SoundPreset) || DEFAULT_ALARM_SOUND_PRESET),

@@ -375,7 +375,12 @@ export function NoteRichEditor({
   };
 
   useEffect(() => {
+    const onFlush = () => {
+      flushSave();
+    };
+    window.addEventListener("pebble:flush-editors", onFlush);
     return () => {
+      window.removeEventListener("pebble:flush-editors", onFlush);
       flushSave();
     };
   }, [pageId]);
