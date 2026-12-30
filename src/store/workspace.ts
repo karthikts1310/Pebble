@@ -29,6 +29,7 @@ import type {
   Alarm,
   CalendarEvent,
   Json,
+  MeetingRow,
   Note,
   NotePage,
   Profile,
@@ -111,6 +112,7 @@ interface WorkspaceState {
   todos: Todo[];
   alarms: Alarm[];
   calendarEvents: CalendarEvent[];
+  meetings: MeetingRow[];
 
   allAlarms: Alarm[];
   allReminderTodos: Todo[];
@@ -203,6 +205,12 @@ interface WorkspaceState {
   missAlarm: (id: string) => "retried" | "settled" | null;
   deleteAlarm: (id: string) => Alarm | null;
   restoreAlarm: (alarm: Alarm) => void;
+
+  upsertMeeting: (
+    meeting: MeetingRow,
+    options?: { syncSoon?: boolean; syncDelayMs?: number }
+  ) => Promise<void>;
+  deleteMeeting: (id: string) => void;
 }
 
 let syncTimer: ReturnType<typeof setTimeout> | null = null;
@@ -313,13 +321,14 @@ async function loadCrossWorkspaceReminders(userId: string, activeWorkspaceIds: S
 
 async function loadWorkspaceSlices(userId: string, workspaceId: string) {
   const db = getLocalDb();
-  const [notes, notePages, todoGroups, todos, alarms, calendarEvents] = await Promise.all([
+  const [notes, notePages, todoGroups, todos, alarms, calendarEvents, meetings] = await Promise.all([
     db.notes.where("workspace_id").equals(workspaceId).toArray(),
     db.note_pages.where("workspace_id").equals(workspaceId).toArray(),
     db.todo_groups.where("workspace_id").equals(workspaceId).toArray(),
     db.todos.where("workspace_id").equals(workspaceId).toArray(),
     db.alarms.where("workspace_id").equals(workspaceId).toArray(),
     db.calendar_events.where("workspace_id").equals(workspaceId).toArray(),
+    db.meetings.where("workspace_id").equals(workspaceId).toArray(),
   ]);
 
   return {
@@ -343,7 +352,66 @@ async function loadWorkspaceSlices(userId: string, workspaceId: string) {
       .filter((r) => r.user_id === userId)
       .map(normalizeEventRow)
       .sort((a, b) => a.start_at.localeCompare(b.start_at)),
+    meetings: filterActive(meetings)
+      .filter((r) => r.user_id === userId)
+      .sort((a, b) => b.created_at.localeCompare(a.created_at)),
   };
+}
+
+async function migrateLegacyMetaMeetings(userId: string) {
+  if (typeof window === "undefined") return;
+  const db = getLocalDb();
+  const prefix = `meeting:${userId}:`;
+  const rows = await db.meta.where("key").startsWith(prefix).toArray();
+  if (!rows.length) return;
+
+  for (const row of rows) {
+    try {
+      const parsed = JSON.parse(row.value) as {
+        id?: string;
+        userId?: string;
+        workspaceId?: string;
+        title?: string;
+        createdAt?: string;
+        updatedAt?: string;
+        status?: string;
+        durationMs?: number;
+        segments?: unknown[];
+        chat?: unknown[];
+      };
+      if (!parsed?.id || !parsed.workspaceId) continue;
+      const existing = await db.meetings.get(parsed.id);
+      if (!existing) {
+        const createdAt = parsed.createdAt || new Date().toISOString();
+        const updatedAt = parsed.updatedAt || createdAt;
+        const status = parsed.status === "completed" ? "completed" : "paused";
+        const meetingRow: MeetingRow = {
+          id: parsed.id,
+          user_id: userId,
+          workspace_id: parsed.workspaceId,
+          title: (parsed.title || "Untitled meeting").trim() || "Untitled meeting",
+          status,
+          duration_ms: Math.max(0, Math.round(parsed.durationMs || 0)),
+          segments: (Array.isArray(parsed.segments) ? parsed.segments : []) as NonNullable<Json>,
+          chat: (Array.isArray(parsed.chat) ? parsed.chat : []) as NonNullable<Json>,
+          deleted_at: null,
+          created_at: createdAt,
+          updated_at: updatedAt,
+        };
+        await db.meetings.put(meetingRow);
+        await enqueueUpsert(
+          userId,
+          "meetings",
+          meetingRow.id,
+          meetingRow as unknown as Record<string, unknown>,
+          updatedAt
+        );
+      }
+      await db.meta.delete(row.key);
+    } catch {
+      // ignore malformed legacy entry
+    }
+  }
 }
 
 async function ensureDefaultNotebookForWorkspace(
@@ -400,6 +468,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   todos: [],
   alarms: [],
   calendarEvents: [],
+  meetings: [],
 
   allAlarms: [],
   allReminderTodos: [],
@@ -470,6 +539,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     })();
 
     const db = getLocalDb();
+    await migrateLegacyMetaMeetings(userId);
     const [profileRow, rawWorkspaces, savedWsId, pendingCount, lastMeta] = await Promise.all([
       db.profiles.get(userId),
       db.workspaces.where("user_id").equals(userId).toArray(),
@@ -523,6 +593,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
         todos: [],
         alarms: [],
         calendarEvents: [],
+        meetings: [],
         allAlarms: [],
         allReminderTodos: [],
         allReminderEvents: [],
@@ -666,6 +737,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
         todos: [],
         alarms: [],
         calendarEvents: [],
+        meetings: [],
         ...crossReminders,
         syncStatus: result.status,
         lastSyncedAt: result.lastSyncedAt,
@@ -673,13 +745,14 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
         syncError: result.error ?? null,
       });
     } else {
-      const [notes, notePages, todoGroups, todos, alarms, calendarEvents] = await Promise.all([
+      const [notes, notePages, todoGroups, todos, alarms, calendarEvents, meetings] = await Promise.all([
         db.notes.where("workspace_id").equals(nextActiveWorkspaceId).toArray(),
         db.note_pages.where("workspace_id").equals(nextActiveWorkspaceId).toArray(),
         db.todo_groups.where("workspace_id").equals(nextActiveWorkspaceId).toArray(),
         db.todos.where("workspace_id").equals(nextActiveWorkspaceId).toArray(),
         db.alarms.where("workspace_id").equals(nextActiveWorkspaceId).toArray(),
         db.calendar_events.where("workspace_id").equals(nextActiveWorkspaceId).toArray(),
+        db.meetings.where("workspace_id").equals(nextActiveWorkspaceId).toArray(),
       ]);
 
       const baseNotes = activeChanged ? [] : state.notes;
@@ -688,6 +761,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       const baseTodos = activeChanged ? [] : state.todos;
       const baseAlarms = activeChanged ? [] : state.alarms;
       const baseEvents = activeChanged ? [] : state.calendarEvents;
+      const baseMeetings = activeChanged ? [] : state.meetings;
 
       set({
         profile: nextProfile,
@@ -713,6 +787,9 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
           .filter((r) => r.user_id === userId && r.workspace_id === nextActiveWorkspaceId)
           .map(normalizeEventRow)
           .sort((a, b) => a.start_at.localeCompare(b.start_at)),
+        meetings: mergeSlice("meetings", baseMeetings, meetings)
+          .filter((r) => r.user_id === userId && r.workspace_id === nextActiveWorkspaceId)
+          .sort((a, b) => b.created_at.localeCompare(a.created_at)),
         ...crossReminders,
         syncStatus: result.status,
         lastSyncedAt: result.lastSyncedAt,
@@ -752,6 +829,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       todos: [],
       alarms: [],
       calendarEvents: [],
+      meetings: [],
       allAlarms: [],
       allReminderTodos: [],
       allReminderEvents: [],
@@ -832,6 +910,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       todos: [],
       alarms: [],
       calendarEvents: [],
+      meetings: [],
       searchOpen: false,
       quickCaptureOpen: false,
       helpOpen: false,
@@ -936,6 +1015,12 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
         .is("deleted_at", null),
       supabase
         .from("todo_groups")
+        .update({ deleted_at: now, updated_at: now })
+        .eq("workspace_id", id)
+        .eq("user_id", userId)
+        .is("deleted_at", null),
+      supabase
+        .from("meetings")
         .update({ deleted_at: now, updated_at: now })
         .eq("workspace_id", id)
         .eq("user_id", userId)
@@ -2205,5 +2290,71 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       now
     );
     scheduleSync(get);
+  },
+
+  upsertMeeting: async (meeting, options) => {
+    const userId = get().userId;
+    if (!userId || meeting.user_id !== userId) return;
+    const isActiveWs = meeting.workspace_id === get().activeWorkspaceId;
+
+    set((state) => {
+      const nextMeetings = isActiveWs
+        ? [meeting, ...state.meetings.filter((m) => m.id !== meeting.id)].sort((a, b) =>
+            b.created_at.localeCompare(a.created_at)
+          )
+        : state.meetings;
+      return {
+        meetings: nextMeetings,
+        pendingCount: Math.max(1, state.pendingCount),
+      };
+    });
+
+    const db = getLocalDb();
+    await db.meetings.put(meeting);
+    await enqueueUpsert(
+      userId,
+      "meetings",
+      meeting.id,
+      meeting as unknown as Record<string, unknown>,
+      meeting.updated_at
+    );
+    const pendingCount = await db.sync_queue.where("user_id").equals(userId).count();
+    set({ pendingCount });
+
+    if (
+      options?.syncSoon &&
+      typeof navigator !== "undefined" &&
+      navigator.onLine
+    ) {
+      scheduleFollowUpSync(get, options.syncDelayMs ?? 1200);
+    }
+  },
+
+  deleteMeeting: (id) => {
+    const userId = get().userId;
+    const existing = get().meetings.find((m) => m.id === id);
+    if (!userId || !existing) return;
+    const now = new Date().toISOString();
+    const deleted: MeetingRow = {
+      ...existing,
+      deleted_at: now,
+      updated_at: now,
+    };
+    set((state) => ({
+      meetings: state.meetings.filter((m) => m.id !== id),
+      pendingCount: state.pendingCount + 1,
+    }));
+    const db = getLocalDb();
+    void db.meetings.put(deleted);
+    void enqueueUpsert(
+      userId,
+      "meetings",
+      id,
+      deleted as unknown as Record<string, unknown>,
+      now
+    );
+    if (typeof navigator !== "undefined" && navigator.onLine) {
+      scheduleFollowUpSync(get, 800);
+    }
   },
 }));

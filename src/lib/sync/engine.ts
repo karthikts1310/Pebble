@@ -3,6 +3,7 @@ import { getLocalDb, type SyncTableName } from "@/lib/db/dexie";
 import type {
   Alarm,
   CalendarEvent,
+  MeetingRow,
   Note,
   NotePage,
   Profile,
@@ -20,6 +21,7 @@ const TABLE_ORDER: SyncTableName[] = [
   "todos",
   "alarms",
   "calendar_events",
+  "meetings",
 ];
 
 const WORKSPACE_OWNED_TABLES = new Set<SyncTableName>([
@@ -29,6 +31,7 @@ const WORKSPACE_OWNED_TABLES = new Set<SyncTableName>([
   "todos",
   "alarms",
   "calendar_events",
+  "meetings",
 ]);
 
 let activeSync: Promise<SyncResult> | null = null;
@@ -156,6 +159,7 @@ async function executeSync(userId: string): Promise<SyncResult> {
       localTodos,
       localAlarms,
       localEvents,
+      localMeetings,
     ] = await Promise.all([
       db.meta.get(metaKey),
       db.profiles.get(userId),
@@ -166,6 +170,7 @@ async function executeSync(userId: string): Promise<SyncResult> {
       db.todos.where("user_id").equals(userId).toArray(),
       db.alarms.where("user_id").equals(userId).toArray(),
       db.calendar_events.where("user_id").equals(userId).toArray(),
+      db.meetings.where("user_id").equals(userId).toArray(),
     ]);
 
     const hasMissingWorkspaceId =
@@ -174,7 +179,8 @@ async function executeSync(userId: string): Promise<SyncResult> {
       localGroups.some((r) => !r.workspace_id) ||
       localTodos.some((r) => !r.workspace_id) ||
       localAlarms.some((r) => !r.workspace_id) ||
-      localEvents.some((r) => !r.workspace_id);
+      localEvents.some((r) => !r.workspace_id) ||
+      localMeetings.some((r) => !r.workspace_id);
 
     const hasLocalWorkspaceData =
       localWorkspacesCount > 0 &&
@@ -184,7 +190,8 @@ async function executeSync(userId: string): Promise<SyncResult> {
         localGroups.length > 0 ||
         localTodos.length > 0 ||
         localAlarms.length > 0 ||
-        localEvents.length > 0);
+        localEvents.length > 0 ||
+        localMeetings.length > 0);
     const since = hasLocalWorkspaceData ? lastMeta?.value ?? null : null;
     const workspacesSince = localWorkspacesCount > 0 ? lastMeta?.value ?? null : null;
     const syncTimestamp = new Date().toISOString();
@@ -252,6 +259,7 @@ async function executeSync(userId: string): Promise<SyncResult> {
       pullTable<Todo>("todos"),
       pullTable<Alarm>("alarms"),
       pullTable<CalendarEvent>("calendar_events"),
+      pullTable<MeetingRow>("meetings"),
     ]);
 
     // Clean up any locally soft-deleted workspace records
@@ -266,6 +274,7 @@ async function executeSync(userId: string): Promise<SyncResult> {
           db.todos.where("workspace_id").equals(wid).delete(),
           db.alarms.where("workspace_id").equals(wid).delete(),
           db.calendar_events.where("workspace_id").equals(wid).delete(),
+          db.meetings.where("workspace_id").equals(wid).delete(),
         ]);
       }
     }
@@ -293,6 +302,7 @@ async function executeSync(userId: string): Promise<SyncResult> {
         fixMissing<Todo>("todos"),
         fixMissing<Alarm>("alarms"),
         fixMissing<CalendarEvent>("calendar_events"),
+        fixMissing<MeetingRow>("meetings"),
       ]);
     }
 

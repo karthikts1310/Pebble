@@ -64,6 +64,7 @@ export default function SettingsPage() {
   const todos = useWorkspaceStore((s) => s.todos);
   const alarms = useWorkspaceStore((s) => s.alarms);
   const calendarEvents = useWorkspaceStore((s) => s.calendarEvents);
+  const meetings = useWorkspaceStore((s) => s.meetings);
   const syncStatus = useWorkspaceStore((s) => s.syncStatus);
   const lastSyncedAt = useWorkspaceStore((s) => s.lastSyncedAt);
   const pendingCount = useWorkspaceStore((s) => s.pendingCount);
@@ -884,12 +885,13 @@ export default function SettingsPage() {
           </Button>
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
           {[
             { label: "Notes", value: notes.length },
             { label: "To-Dos", value: todos.length },
             { label: "Events", value: calendarEvents.length },
             { label: "Reminders", value: alarms.length },
+            { label: "Meetings", value: meetings.length },
           ].map((c) => (
             <div key={c.label} className="rounded-[12px] border border-hairline bg-canvas p-3">
               <p className="text-[11.5px] text-ink-muted">{c.label}</p>

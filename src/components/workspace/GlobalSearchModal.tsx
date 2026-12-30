@@ -2,7 +2,8 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AlarmClock, CalendarDays, CheckSquare, FileText, Search, X } from "lucide-react";
+import { AlarmClock, CalendarDays, CheckSquare, FileText, Mic, Search, X } from "lucide-react";
+import { rowToMeeting } from "@/lib/meetings/types";
 import { noteHref } from "@/lib/routes";
 import { useWorkspaceStore } from "@/store/workspace";
 import { cn, formatDateByPref, formatTimeOfDay, getLocalDateKey } from "@/lib/utils";
@@ -10,7 +11,7 @@ import type { DateFormatOption, TimeFormatOption } from "@/types/database";
 
 interface SearchHit {
   id: string;
-  group: "Notes" | "Tasks" | "Events" | "Reminders";
+  group: "Notes" | "Tasks" | "Events" | "Reminders" | "Meetings";
   title: string;
   subtitle: string;
   href: string;
@@ -30,6 +31,7 @@ function GlobalSearchDialog() {
   const todos = useWorkspaceStore((s) => s.todos);
   const calendarEvents = useWorkspaceStore((s) => s.calendarEvents);
   const alarms = useWorkspaceStore((s) => s.alarms);
+  const meetings = useWorkspaceStore((s) => s.meetings);
   const profile = useWorkspaceStore((s) => s.profile);
   const workspaces = useWorkspaceStore((s) => s.workspaces);
   const activeWorkspaceId = useWorkspaceStore((s) => s.activeWorkspaceId);
@@ -113,8 +115,23 @@ function GlobalSearchDialog() {
       if (results.length >= 48) break;
     }
 
+    for (const row of meetings) {
+      const m = rowToMeeting(row);
+      const matchedSeg = q ? m.segments.find((s) => s.text.toLowerCase().includes(q)) : m.segments[0];
+      if (!q || m.title.toLowerCase().includes(q) || matchedSeg) {
+        results.push({
+          id: `meeting:${m.id}`,
+          group: "Meetings",
+          title: m.title,
+          subtitle: matchedSeg?.text.slice(0, 72) || formatDateByPref(m.createdAt, dateFormat, tz),
+          href: `/meetings?meetingId=${encodeURIComponent(m.id)}`,
+        });
+      }
+      if (results.length >= 56) break;
+    }
+
     return q ? results : results.slice(0, 8);
-  }, [query, notes, notePages, todos, calendarEvents, alarms, timeFormat, dateFormat, tz]);
+  }, [query, notes, notePages, todos, calendarEvents, alarms, meetings, timeFormat, dateFormat, tz]);
 
   const navigateHit = (hit: SearchHit) => {
     setOpen(false);
@@ -125,6 +142,7 @@ function GlobalSearchDialog() {
     if (group === "Notes") return <FileText className="h-4 w-4 text-brand" />;
     if (group === "Tasks") return <CheckSquare className="h-4 w-4 text-[#12B76A]" />;
     if (group === "Events") return <CalendarDays className="h-4 w-4 text-[#0EA5E9]" />;
+    if (group === "Meetings") return <Mic className="h-4 w-4 text-brand" />;
     return <AlarmClock className="h-4 w-4 text-[#F59E0B]" />;
   };
 

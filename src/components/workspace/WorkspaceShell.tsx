@@ -14,6 +14,7 @@ import {
   Home,
   LogOut,
   Menu,
+  Mic,
   PanelLeftClose,
   PanelLeftOpen,
   Pin,
@@ -26,6 +27,7 @@ import { toast } from "sonner";
 import { PebbleLogo } from "@/components/brand/PebbleLogo";
 import { AnimatedCommandIcon } from "@/components/command/AnimatedCommandIcon";
 import { CommandWorkspace } from "@/components/command/CommandWorkspace";
+import { MeetingProvider, useMeetings } from "@/components/meetings/MeetingProvider";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { SyncStatusBadge } from "@/components/workspace/SyncStatusBadge";
 import { GlobalSearchModal } from "@/components/workspace/GlobalSearchModal";
@@ -49,6 +51,7 @@ const PRIMARY_NAV = [
   { href: "/todos", label: "To-Do", icon: CheckSquare },
   { href: "/calendar", label: "Calendar", icon: CalendarDays },
   { href: "/alarms", label: "Alarms", icon: AlarmClock },
+  { href: "/meetings", label: "Meeting Recorder", icon: Mic },
 ];
 
 interface WorkspaceShellProps {
@@ -58,7 +61,11 @@ interface WorkspaceShellProps {
   children: React.ReactNode;
 }
 
-export function WorkspaceShell({
+export function WorkspaceShell(props: WorkspaceShellProps) {
+  return <MeetingProvider userId={props.userId}><WorkspaceShellContent {...props} /></MeetingProvider>;
+}
+
+function WorkspaceShellContent({
   userId,
   userEmail,
   fallbackFullName = "",
@@ -66,6 +73,8 @@ export function WorkspaceShell({
 }: WorkspaceShellProps) {
   const pathname = usePathname();
   const router = useRouter();
+  const { meetings, select: selectMeeting } = useMeetings();
+  const liveMeeting = meetings.find((m) => m.status === "recording" || m.status === "connecting" || m.status === "reconnecting");
 
   const hydrate = useWorkspaceStore((s) => s.hydrate);
   const syncNow = useWorkspaceStore((s) => s.syncNow);
@@ -279,6 +288,7 @@ export function WorkspaceShell({
     if (cleanPath === "/todos") return "To-Do";
     if (cleanPath === "/calendar") return "Calendar";
     if (cleanPath === "/alarms") return "Alarms";
+    if (cleanPath === "/meetings") return "Meeting Recorder";
     if (cleanPath === "/command") return "Quick Chat";
     if (cleanPath === "/settings") return "Settings";
     return "Pebble";
@@ -986,8 +996,24 @@ export function WorkspaceShell({
         </header>
 
         {/* Page body */}
-        <main className="flex-1 min-w-0 px-4 sm:px-6 lg:px-8 py-5 sm:py-6 pb-[calc(86px+var(--pebble-safe-bottom))] md:pb-8">
-          <div className="mx-auto w-full max-w-[1160px]">{children}</div>
+        <main
+          className={cn(
+            "flex-1 min-w-0",
+            cleanPath === "/meetings"
+              ? "px-3 sm:px-4 py-3 pb-[calc(76px+var(--pebble-safe-bottom))] md:pb-3"
+              : "px-4 sm:px-6 lg:px-8 py-5 sm:py-6 pb-[calc(86px+var(--pebble-safe-bottom))] md:pb-8"
+          )}
+        >
+          <div className={cn("w-full", cleanPath === "/meetings" ? "" : "mx-auto max-w-[1160px]")}>
+            {liveMeeting && cleanPath !== "/meetings" && (
+              <Link href="/meetings" onClick={() => selectMeeting(liveMeeting.id)} className="mb-4 flex items-center gap-2 rounded-xl border border-hairline bg-surface px-4 py-3 text-sm font-semibold text-brand">
+                <span className="h-2 w-2 rounded-full bg-rose-500" />
+                Meeting recording · {liveMeeting.title}
+                <ChevronRight className="ml-auto h-4 w-4" />
+              </Link>
+            )}
+            {children}
+          </div>
         </main>
       </div>
 
@@ -1064,7 +1090,7 @@ export function WorkspaceShell({
       )}
 
       {/* Desktop Drag Snap Corner Guides */}
-      {fabDragPos && commandPanelMode === "closed" && cleanPath !== "/command" && (
+      {fabDragPos && commandPanelMode === "closed" && cleanPath !== "/command" && cleanPath !== "/meetings" && (
         <>
           <div
             aria-hidden="true"
@@ -1089,7 +1115,7 @@ export function WorkspaceShell({
       )}
 
       {/* Floating Quick Command FAB (visible when panel is closed; draggable to left/right main corner on desktop) */}
-      {commandPanelMode === "closed" && cleanPath !== "/command" && (
+      {commandPanelMode === "closed" && cleanPath !== "/command" && cleanPath !== "/meetings" && (
         <button
           type="button"
           onPointerDown={handleFabPointerDown}
@@ -1137,7 +1163,7 @@ export function WorkspaceShell({
         className="md:hidden fixed inset-x-0 bottom-0 z-30 border-t border-hairline bg-surface/95 backdrop-blur-md pb-[var(--pebble-safe-bottom)]"
       >
         <div className="grid grid-cols-5 h-[62px]">
-          {PRIMARY_NAV.map((item) => {
+          {PRIMARY_NAV.filter((item) => item.href !== "/meetings").map((item) => {
             const Icon = item.icon;
             const active =
               cleanPath === item.href ||

@@ -1,7 +1,9 @@
 import { DEFAULT_ALARM_SOUND_PRESET, normalizeTimeOfDay } from "@/lib/alarms";
 import {
   appendNodesToTiptapDoc,
+  buildTiptapDocFromLines,
   insertLinkedTaskItemInTiptapDoc,
+  linesToTiptapNodes,
   removeTaskItemFromTiptapDoc,
 } from "@/lib/notes";
 import { noteHref } from "@/lib/routes";
@@ -102,84 +104,6 @@ function extractSearchKeywords(text: string): string[] {
     .split(/\s+/)
     .filter((w) => w.length >= 3 && !STOPWORDS.has(w))
     .slice(0, 8);
-}
-
-/**
- * Converts plain / markdown-ish lines into valid Tiptap JSON nodes
- * so notes created or appended via Command Chat render cleanly in Pebble's editor.
- */
-function linesToTiptapNodes(lines: string[]): Record<string, unknown>[] {
-  const nodes: Record<string, unknown>[] = [];
-  let bulletBuffer: Record<string, unknown>[] = [];
-  let taskBuffer: Record<string, unknown>[] = [];
-
-  const flushBullets = () => {
-    if (bulletBuffer.length > 0) {
-      nodes.push({ type: "bulletList", content: bulletBuffer });
-      bulletBuffer = [];
-    }
-  };
-  const flushTasks = () => {
-    if (taskBuffer.length > 0) {
-      nodes.push({ type: "taskList", content: taskBuffer });
-      taskBuffer = [];
-    }
-  };
-
-  for (const raw of lines) {
-    const line = raw.trim();
-    if (!line) continue;
-
-    const taskMatch = line.match(/^(?:-\s*)?\[( |x|X)\]\s+(.+)$/);
-    if (taskMatch) {
-      flushBullets();
-      taskBuffer.push({
-        type: "taskItem",
-        attrs: { checked: taskMatch[1].toLowerCase() === "x" },
-        content: [
-          {
-            type: "paragraph",
-            content: [{ type: "text", text: taskMatch[2].trim() }],
-          },
-        ],
-      });
-      continue;
-    }
-
-    const bulletMatch = line.match(/^[-*•]\s+(.+)$/);
-    if (bulletMatch) {
-      flushTasks();
-      bulletBuffer.push({
-        type: "listItem",
-        content: [
-          {
-            type: "paragraph",
-            content: [{ type: "text", text: bulletMatch[1].trim() }],
-          },
-        ],
-      });
-      continue;
-    }
-
-    flushBullets();
-    flushTasks();
-    nodes.push({
-      type: "paragraph",
-      content: [{ type: "text", text: line }],
-    });
-  }
-
-  flushBullets();
-  flushTasks();
-
-  return nodes.length > 0 ? nodes : [{ type: "paragraph" }];
-}
-
-function buildTiptapDocFromLines(lines: string[]): NonNullable<Json> {
-  return {
-    type: "doc",
-    content: linesToTiptapNodes(lines),
-  } as NonNullable<Json>;
 }
 
 const LEADING_TODO_FILLER_RE =

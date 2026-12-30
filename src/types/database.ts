@@ -177,6 +177,56 @@ export type Database = {
           },
         ];
       };
+      meetings: {
+        Row: {
+          chat: NonNullable<Json>;
+          created_at: string;
+          deleted_at: string | null;
+          duration_ms: number;
+          id: string;
+          segments: NonNullable<Json>;
+          status: string;
+          title: string;
+          updated_at: string;
+          user_id: string;
+          workspace_id: string;
+        };
+        Insert: {
+          chat?: NonNullable<Json>;
+          created_at?: string;
+          deleted_at?: string | null;
+          duration_ms?: number;
+          id?: string;
+          segments?: NonNullable<Json>;
+          status?: string;
+          title?: string;
+          updated_at?: string;
+          user_id: string;
+          workspace_id: string;
+        };
+        Update: {
+          chat?: NonNullable<Json>;
+          created_at?: string;
+          deleted_at?: string | null;
+          duration_ms?: number;
+          id?: string;
+          segments?: NonNullable<Json>;
+          status?: string;
+          title?: string;
+          updated_at?: string;
+          user_id?: string;
+          workspace_id?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: "meetings_workspace_id_fkey";
+            columns: ["workspace_id"];
+            isOneToOne: false;
+            referencedRelation: "workspaces";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
       note_pages: {
         Row: {
           content_json: NonNullable<Json>;
@@ -525,6 +575,7 @@ export type Todo = Tables<"todos">;
 export type TodoGroup = Tables<"todo_groups">;
 export type Alarm = Tables<"alarms">;
 export type CalendarEvent = Tables<"calendar_events">;
+export type MeetingRow = Tables<"meetings">;
 export type PushSubscriptionRow = Tables<"push_subscriptions">;
 
 export type DateFormatOption = "MMM D, YYYY" | "DD/MM/YYYY" | "MM/DD/YYYY" | "YYYY-MM-DD";
