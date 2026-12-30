@@ -8,6 +8,8 @@ import {
   CheckSquare,
   FileText,
   FolderKanban,
+  Vibrate,
+  Volume2,
   X,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -20,6 +22,11 @@ import {
   DEFAULT_ALARM_SOUND_PRESET,
   SNOOZE_PRESET_OPTIONS,
 } from "@/lib/alarms";
+import {
+  previewAlarmTone,
+  setNativeAudioPrefs,
+  stopAlarmPreview,
+} from "@/lib/native-alarms";
 import { getDateInputOffset, TODO_PRIORITY_META } from "@/lib/todos";
 import { noteHref } from "@/lib/routes";
 import { useWorkspaceStore, type QuickCaptureType } from "@/store/workspace";
@@ -48,6 +55,7 @@ export function QuickCaptureModal() {
 function QuickCaptureDialog({ defaultType }: { defaultType: QuickCaptureType }) {
   const router = useRouter();
   const profile = useWorkspaceStore((s) => s.profile);
+  const updateProfile = useWorkspaceStore((s) => s.updateProfile);
   const todoGroups = useWorkspaceStore((s) => s.todoGroups);
   const setOpen = useWorkspaceStore((s) => s.setQuickCaptureOpen);
   const createNote = useWorkspaceStore((s) => s.createNote);
@@ -56,6 +64,8 @@ function QuickCaptureDialog({ defaultType }: { defaultType: QuickCaptureType }) 
   const createAlarm = useWorkspaceStore((s) => s.createAlarm);
 
   const tz = profile?.timezone || undefined;
+  const soundEnabled = profile?.sound_enabled ?? true;
+  const vibrationEnabled = profile?.vibration_enabled ?? true;
   const todayStr = getDateInputOffset(0, tz);
   const tomorrowStr = getDateInputOffset(1, tz);
   const nextWeekStr = getDateInputOffset(7, tz);
@@ -89,11 +99,17 @@ function QuickCaptureDialog({ defaultType }: { defaultType: QuickCaptureType }) 
       if (e.key === "Escape") setOpen(false);
     };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      void stopAlarmPreview();
+    };
   }, [setOpen]);
 
   const handleModeChange = (nextMode: QuickCaptureType) => {
     setMode(nextMode);
+    if (nextMode !== "reminder") {
+      void stopAlarmPreview();
+    }
     if (nextMode === "todo") {
       setTime("");
       setRrule(null);
@@ -114,6 +130,7 @@ function QuickCaptureDialog({ defaultType }: { defaultType: QuickCaptureType }) 
     e.preventDefault();
     const clean = title.trim();
     if (!clean) return;
+    void stopAlarmPreview();
 
     if (mode === "note") {
       const { note } = createNote({ title: clean, bodyText: body.trim() });
@@ -450,12 +467,40 @@ function QuickCaptureDialog({ defaultType }: { defaultType: QuickCaptureType }) 
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <div className="space-y-1 min-w-0">
-                    <label className="block text-[11.5px] font-semibold text-ink-secondary">
-                      Sound preset
-                    </label>
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="block text-[11.5px] font-semibold text-ink-secondary">
+                        Sound preset
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void previewAlarmTone(soundPreset, {
+                            vibrate: vibrationEnabled,
+                            durationMs: 8000,
+                          }).then((res) => {
+                            if (res.alarmVolumeZero && soundPreset !== "vibrate") {
+                              toast.info(
+                                "Device Alarm volume is muted — turn up Alarm volume to hear the tone."
+                              );
+                            }
+                          })
+                        }
+                        className="inline-flex items-center gap-1 rounded-full bg-selected px-2 py-0.5 font-heading text-[10.5px] font-semibold text-brand hover:bg-[#E1D4FD] cursor-pointer"
+                      >
+                        <Volume2 className="h-3 w-3" />
+                        Preview
+                      </button>
+                    </div>
                     <select
                       value={soundPreset}
-                      onChange={(e) => setSoundPreset(e.target.value as SoundPreset)}
+                      onChange={(e) => {
+                        const next = e.target.value as SoundPreset;
+                        setSoundPreset(next);
+                        void previewAlarmTone(next, {
+                          vibrate: vibrationEnabled,
+                          durationMs: 8000,
+                        });
+                      }}
                       className="h-9 w-full min-w-0 rounded-[10px] border border-hairline bg-surface px-3 text-[13px] text-ink focus:border-brand focus:outline-none"
                     >
                       {ALARM_SOUND_PRESETS.map((p) => (
@@ -481,6 +526,38 @@ function QuickCaptureDialog({ defaultType }: { defaultType: QuickCaptureType }) 
                       ))}
                     </select>
                   </div>
+                </div>
+
+                <div className="flex items-center justify-between gap-3 rounded-[10px] border border-hairline bg-canvas px-3 py-2">
+                  <span className="inline-flex items-center gap-2 font-heading text-[12px] font-semibold text-ink">
+                    <Vibrate className="h-3.5 w-3.5 text-brand" />
+                    Vibrate on ring
+                  </span>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={vibrationEnabled}
+                    aria-label="Vibrate on ring"
+                    onClick={() => {
+                      const next = !vibrationEnabled;
+                      void updateProfile({ vibration_enabled: next });
+                      void setNativeAudioPrefs({ soundEnabled, vibrationEnabled: next });
+                      if (next) {
+                        void previewAlarmTone("vibrate", { vibrate: true, durationMs: 800 });
+                      }
+                    }}
+                    className={cn(
+                      "relative inline-flex h-5 w-9 shrink-0 rounded-full transition-colors cursor-pointer",
+                      vibrationEnabled ? "bg-brand" : "bg-[#D9D4E8]"
+                    )}
+                  >
+                    <span
+                      className={cn(
+                        "inline-block h-4 w-4 transform rounded-full bg-white shadow-xs transition-transform mt-0.5",
+                        vibrationEnabled ? "translate-x-[18px]" : "translate-x-0.5"
+                      )}
+                    />
+                  </button>
                 </div>
               </div>
             )}

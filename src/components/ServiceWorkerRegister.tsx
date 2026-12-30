@@ -8,11 +8,16 @@ export function ServiceWorkerRegister() {
 
     // On older Android WebViews (< 140), Capacitor SystemBars pads the native DecorView
     // and injects `--safe-area-inset-top: 0px`; detect that so CSS does not double-pad.
+    // Also honor the desktop APK simulator iframe so previewed screens match APK insets.
+    const root = document.documentElement;
+    if (window.name === "pebble-apk-preview") {
+      root.setAttribute("data-native-insets", "true");
+    }
+
     const cap = (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } })
       .Capacitor;
     let observer: MutationObserver | null = null;
     if (cap?.isNativePlatform?.()) {
-      const root = document.documentElement;
       const syncNativeInsetFlag = () => {
         const topVal = root.style.getPropertyValue("--safe-area-inset-top").trim();
         if (topVal === "0px") {

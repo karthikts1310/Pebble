@@ -1,10 +1,13 @@
 "use client";
 
-import { Capacitor, registerPlugin } from "@capacitor/core";
+import { Capacitor, registerPlugin, type PluginListenerHandle } from "@capacitor/core";
 import { RRule } from "rrule";
 import {
   DEFAULT_ALARM_SOUND_PRESET,
   normalizeTimeOfDay,
+  playAlarmSoundPulse,
+  stopAlarmSound,
+  triggerAlarmVibration,
   zonedWallTimeToUtcDate,
 } from "@/lib/alarms";
 import {
@@ -43,8 +46,21 @@ export interface NativeAlarmPermissions {
 interface PebbleAlarmPlugin {
   getPermissionsStatus(): Promise<NativeAlarmPermissions>;
   requestAlarmPermissions(): Promise<NativeAlarmPermissions>;
+  openNotificationSettings(): Promise<void>;
   openExactAlarmSettings(): Promise<void>;
   openBatteryOptimizationSettings(): Promise<void>;
+  setAudioPrefs(options: {
+    soundEnabled: boolean;
+    vibrationEnabled: boolean;
+  }): Promise<void>;
+  setInAppAlarmRinging(options: { ringing: boolean }): Promise<void>;
+  previewTone(options: {
+    soundPreset: SoundPreset;
+    vibrate: boolean;
+    durationMs?: number;
+  }): Promise<{ played: boolean; alarmVolumeZero: boolean }>;
+  stopPreviewTone(): Promise<void>;
+  vibrateOnce(options: { soundPreset?: SoundPreset }): Promise<void>;
   syncAlarms(options: {
     alarms: NativeAlarmPayload[];
     soundEnabled: boolean;
@@ -53,6 +69,10 @@ interface PebbleAlarmPlugin {
   stopActiveRing(): Promise<void>;
   cancelAll(): Promise<void>;
   consumePendingActions(): Promise<{ actions: NativePendingAction[] }>;
+  addListener(
+    eventName: "pendingActionsChanged" | "hardwareSnooze",
+    listenerFunc: () => void
+  ): Promise<PluginListenerHandle>;
 }
 
 const PebbleAlarm = registerPlugin<PebbleAlarmPlugin>("PebbleAlarm");
@@ -220,6 +240,15 @@ export async function requestNativeAlarmPermissions(): Promise<NativeAlarmPermis
   }
 }
 
+export async function openNativeNotificationSettings(): Promise<void> {
+  if (!isNativeAndroid()) return;
+  try {
+    await PebbleAlarm.openNotificationSettings();
+  } catch {
+    // ignore
+  }
+}
+
 export async function openNativeExactAlarmSettings(): Promise<void> {
   if (!isNativeAndroid()) return;
   try {
@@ -235,5 +264,96 @@ export async function openNativeBatterySettings(): Promise<void> {
     await PebbleAlarm.openBatteryOptimizationSettings();
   } catch {
     // ignore
+  }
+}
+
+export async function setNativeAudioPrefs(opts: {
+  soundEnabled: boolean;
+  vibrationEnabled: boolean;
+}): Promise<void> {
+  if (!isNativeAndroid()) return;
+  try {
+    await PebbleAlarm.setAudioPrefs(opts);
+  } catch {
+    // ignore
+  }
+}
+
+export async function setNativeInAppAlarmRinging(ringing: boolean): Promise<void> {
+  if (!isNativeAndroid()) return;
+  try {
+    await PebbleAlarm.setInAppAlarmRinging({ ringing });
+  } catch {
+    // ignore
+  }
+}
+
+export async function addNativeAlarmListener(
+  eventName: "pendingActionsChanged" | "hardwareSnooze",
+  cb: () => void
+): Promise<PluginListenerHandle | null> {
+  if (!isNativeAndroid()) return null;
+  try {
+    return await PebbleAlarm.addListener(eventName, cb);
+  } catch {
+    return null;
+  }
+}
+
+export async function triggerPreferredVibration(
+  preset: SoundPreset = DEFAULT_ALARM_SOUND_PRESET,
+  vibrationEnabled = true
+): Promise<void> {
+  if (!vibrationEnabled) return;
+  if (isNativeAndroid()) {
+    try {
+      await PebbleAlarm.vibrateOnce({ soundPreset: preset });
+      return;
+    } catch {
+      // fall back to navigator.vibrate below
+    }
+  }
+  triggerAlarmVibration(preset);
+}
+
+export async function previewAlarmTone(
+  preset: SoundPreset = DEFAULT_ALARM_SOUND_PRESET,
+  opts?: { vibrate?: boolean; durationMs?: number }
+): Promise<{ played: boolean; alarmVolumeZero: boolean }> {
+  const vibrate = opts?.vibrate ?? true;
+  const durationMs = opts?.durationMs ?? 8000;
+
+  if (isNativeAndroid()) {
+    stopAlarmSound();
+    try {
+      return await PebbleAlarm.previewTone({
+        soundPreset: preset,
+        vibrate,
+        durationMs,
+      });
+    } catch {
+      // Fall through to web audio fallback if native preview fails
+    }
+  }
+
+  if (preset === "vibrate") {
+    stopAlarmSound();
+  } else {
+    playAlarmSoundPulse(preset, { previewMs: durationMs });
+  }
+  if (vibrate) {
+    triggerAlarmVibration(preset);
+  }
+  return { played: preset !== "vibrate", alarmVolumeZero: false };
+}
+
+export async function stopAlarmPreview(): Promise<void> {
+  stopAlarmSound();
+  if (isNativeAndroid()) {
+    try {
+      await PebbleAlarm.stopPreviewTone();
+    } catch {
+      // ignore
+    }
   }
 }

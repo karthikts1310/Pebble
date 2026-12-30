@@ -7,12 +7,14 @@ import {
   Check,
   Repeat,
   ShieldAlert,
+  Square,
   Trash2,
   Vibrate,
   Volume2,
   X,
 } from "lucide-react";
 import { toast } from "sonner";
+import { AndroidAlarmPermissionBanner } from "@/components/alarms/AndroidAlarmPermissionBanner";
 import { RecurrenceControl } from "@/components/todos/RecurrenceControl";
 import { Button } from "@/components/ui/Button";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
@@ -22,12 +24,15 @@ import {
   DEFAULT_ALARM_REPEAT_INTERVAL_MINS,
   DEFAULT_ALARM_SOUND_PRESET,
   extractTimeInput,
-  playAlarmSoundPulse,
   REPEAT_INTERVAL_OPTIONS,
   SNOOZE_PRESET_OPTIONS,
-  stopAlarmSound,
-  triggerAlarmVibration,
 } from "@/lib/alarms";
+import {
+  isNativeAndroid,
+  previewAlarmTone,
+  setNativeAudioPrefs,
+  stopAlarmPreview,
+} from "@/lib/native-alarms";
 import {
   getNotificationPermissionState,
   requestPushPermissionAndSubscribe,
@@ -72,6 +77,7 @@ function AlarmEditorDialog({
   onClose: () => void;
 }) {
   const profile = useWorkspaceStore((s) => s.profile);
+  const updateProfile = useWorkspaceStore((s) => s.updateProfile);
   const createAlarm = useWorkspaceStore((s) => s.createAlarm);
   const updateAlarm = useWorkspaceStore((s) => s.updateAlarm);
   const deleteAlarm = useWorkspaceStore((s) => s.deleteAlarm);
@@ -80,6 +86,9 @@ function AlarmEditorDialog({
   const tz = alarm?.timezone || profile?.timezone || undefined;
   const timeFormat = (profile?.time_format ?? "12h") as TimeFormatOption;
   const dateFormat = (profile?.date_format ?? "MMM D, YYYY") as DateFormatOption;
+  const soundEnabled = profile?.sound_enabled ?? true;
+  const vibrationEnabled = profile?.vibration_enabled ?? true;
+  const nativeAndroid = isNativeAndroid();
   const isEdit = Boolean(alarm);
 
   const initialOneTimeDate = useMemo(() => {
@@ -111,12 +120,15 @@ function AlarmEditorDialog({
   );
   const [isActive, setIsActive] = useState(alarm ? alarm.is_active : true);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [isPreviewing, setIsPreviewing] = useState(false);
 
   const [permState, setPermState] = useState<NotificationPermState>(() =>
     getNotificationPermissionState()
   );
 
   const titleRef = useRef<HTMLInputElement | null>(null);
+  const previewTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const previewSeqRef = useRef(0);
 
   useEffect(() => {
     if (typeof window !== "undefined" && window.innerWidth >= 640) {
@@ -134,7 +146,8 @@ function AlarmEditorDialog({
 
   useEffect(() => {
     return () => {
-      stopAlarmSound();
+      if (previewTimerRef.current) clearTimeout(previewTimerRef.current);
+      void stopAlarmPreview();
     };
   }, []);
 
@@ -169,19 +182,58 @@ function AlarmEditorDialog({
     }
   };
 
-  const handlePreviewSound = (preset: SoundPreset) => {
-    if (preset === "vibrate") {
-      stopAlarmSound();
-    } else {
-      playAlarmSoundPulse(preset, { previewMs: 8000 });
+  const handleStopPreview = () => {
+    previewSeqRef.current += 1;
+    if (previewTimerRef.current) {
+      clearTimeout(previewTimerRef.current);
+      previewTimerRef.current = null;
     }
-    triggerAlarmVibration(preset);
+    setIsPreviewing(false);
+    void stopAlarmPreview();
+  };
+
+  const handlePreviewSound = async (preset: SoundPreset, vibrateOverride?: boolean) => {
+    const shouldVibrate = vibrateOverride ?? vibrationEnabled;
+    const seq = ++previewSeqRef.current;
+    if (previewTimerRef.current) {
+      clearTimeout(previewTimerRef.current);
+      previewTimerRef.current = null;
+    }
+    setIsPreviewing(preset !== "vibrate");
+    const res = await previewAlarmTone(preset, {
+      vibrate: shouldVibrate,
+      durationMs: 8000,
+    });
+    if (seq !== previewSeqRef.current) return;
+
+    if (res.alarmVolumeZero && preset !== "vibrate") {
+      toast.info("Device Alarm volume is muted — turn up Alarm volume to hear the tone.");
+    }
+    if (preset !== "vibrate") {
+      previewTimerRef.current = setTimeout(() => {
+        if (seq === previewSeqRef.current) {
+          setIsPreviewing(false);
+        }
+      }, 8000);
+    } else {
+      setIsPreviewing(false);
+    }
+  };
+
+  const handleToggleVibrationPref = () => {
+    const next = !vibrationEnabled;
+    void updateProfile({ vibration_enabled: next });
+    void setNativeAudioPrefs({ soundEnabled, vibrationEnabled: next });
+    if (next) {
+      void previewAlarmTone("vibrate", { vibrate: true, durationMs: 800 });
+    }
   };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const clean = title.trim();
     if (!clean) return;
+    handleStopPreview();
 
     if (isEdit && alarm) {
       updateAlarm(alarm.id, {
@@ -384,8 +436,8 @@ function AlarmEditorDialog({
                 </div>
               )}
 
-              {/* Sound Preset */}
-              <div className="space-y-2 rounded-[12px] border border-hairline bg-canvas p-3">
+              {/* Sound Preset & Vibrate Preference */}
+              <div className="space-y-2.5 rounded-[12px] border border-hairline bg-canvas p-3">
                 <div className="flex items-center justify-between gap-2">
                   <span className="inline-flex items-center gap-1.5 font-heading text-[12px] font-semibold text-ink-secondary">
                     <Volume2 className="h-3.5 w-3.5 text-brand" />
@@ -393,11 +445,31 @@ function AlarmEditorDialog({
                   </span>
                   <button
                     type="button"
-                    onClick={() => handlePreviewSound(soundPreset)}
-                    className="inline-flex items-center gap-1 rounded-full bg-selected px-2.5 py-0.5 font-heading text-[11px] font-semibold text-brand hover:bg-[#E1D4FD] cursor-pointer"
+                    onClick={() => {
+                      if (isPreviewing) {
+                        handleStopPreview();
+                      } else {
+                        void handlePreviewSound(soundPreset);
+                      }
+                    }}
+                    className={cn(
+                      "inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 font-heading text-[11px] font-semibold cursor-pointer transition-colors",
+                      isPreviewing
+                        ? "bg-brand text-white hover:bg-brand-hover"
+                        : "bg-selected text-brand hover:bg-[#E1D4FD]"
+                    )}
                   >
-                    <Volume2 className="h-3 w-3" />
-                    Preview
+                    {isPreviewing ? (
+                      <>
+                        <Square className="h-2.5 w-2.5 fill-current" />
+                        Stop
+                      </>
+                    ) : (
+                      <>
+                        <Volume2 className="h-3 w-3" />
+                        Preview
+                      </>
+                    )}
                   </button>
                 </div>
 
@@ -410,7 +482,7 @@ function AlarmEditorDialog({
                         type="button"
                         onClick={() => {
                           setSoundPreset(preset.id);
-                          handlePreviewSound(preset.id);
+                          void handlePreviewSound(preset.id);
                         }}
                         className={cn(
                           "flex items-center justify-between gap-2 rounded-[10px] border px-3 py-2 text-left transition-colors cursor-pointer",
@@ -436,6 +508,45 @@ function AlarmEditorDialog({
                     );
                   })}
                 </div>
+
+                {/* User Vibrate Preference */}
+                <div className="flex items-center justify-between gap-3 rounded-[10px] border border-hairline bg-surface px-3 py-2">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <Vibrate className="h-4 w-4 shrink-0 text-brand" />
+                    <div className="min-w-0">
+                      <p className="font-heading text-[12.5px] font-semibold text-ink">
+                        Vibrate on ring
+                      </p>
+                      <p className="text-[11px] text-ink-muted">
+                        Saved in your Pebble preferences
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={vibrationEnabled}
+                    aria-label="Vibrate on ring"
+                    onClick={handleToggleVibrationPref}
+                    className={cn(
+                      "relative inline-flex h-5 w-9 shrink-0 rounded-full transition-colors cursor-pointer",
+                      vibrationEnabled ? "bg-brand" : "bg-[#D9D4E8]"
+                    )}
+                  >
+                    <span
+                      className={cn(
+                        "inline-block h-4 w-4 transform rounded-full bg-white shadow-xs transition-transform mt-0.5",
+                        vibrationEnabled ? "translate-x-[18px]" : "translate-x-0.5"
+                      )}
+                    />
+                  </button>
+                </div>
+
+                {soundPreset === "vibrate" && !vibrationEnabled && (
+                  <p className="text-[11.5px] font-medium text-[#D97706]">
+                    Vibration is currently off. Turn on &ldquo;Vibrate on ring&rdquo; above to feel alerts.
+                  </p>
+                )}
               </div>
 
               {/* Snooze & Auto-Retry Behavior */}
@@ -486,31 +597,36 @@ function AlarmEditorDialog({
                 </div>
               </div>
 
-              {/* Push Notification status tip */}
-              {permState !== "granted" && permState !== "unsupported" && (
-                <div className="flex items-center justify-between gap-3 rounded-[12px] border border-hairline bg-canvas px-3.5 py-2.5">
-                  <div className="flex items-center gap-2 min-w-0">
-                    {permState === "denied" ? (
-                      <ShieldAlert className="h-4 w-4 shrink-0 text-[#E11D48]" />
-                    ) : (
-                      <Bell className="h-4 w-4 shrink-0 text-brand" />
+              {/* Android APK / Browser Push Notification Permission Prompt */}
+              {nativeAndroid ? (
+                <AndroidAlarmPermissionBanner compact />
+              ) : (
+                permState !== "granted" &&
+                permState !== "unsupported" && (
+                  <div className="flex items-center justify-between gap-3 rounded-[12px] border border-hairline bg-canvas px-3.5 py-2.5">
+                    <div className="flex items-center gap-2 min-w-0">
+                      {permState === "denied" ? (
+                        <ShieldAlert className="h-4 w-4 shrink-0 text-[#E11D48]" />
+                      ) : (
+                        <Bell className="h-4 w-4 shrink-0 text-brand" />
+                      )}
+                      <p className="text-[12px] text-ink-secondary">
+                        {permState === "denied"
+                          ? "Browser notifications are blocked in site settings."
+                          : "Enable notifications to receive background alerts."}
+                      </p>
+                    </div>
+                    {permState === "default" && (
+                      <Button
+                        size="sm"
+                        variant="soft"
+                        onClick={() => void handleEnableNotifications()}
+                      >
+                        Enable
+                      </Button>
                     )}
-                    <p className="text-[12px] text-ink-secondary">
-                      {permState === "denied"
-                        ? "Browser notifications are blocked in site settings."
-                        : "Enable notifications to receive background alerts."}
-                    </p>
                   </div>
-                  {permState === "default" && (
-                    <Button
-                      size="sm"
-                      variant="soft"
-                      onClick={() => void handleEnableNotifications()}
-                    >
-                      Enable
-                    </Button>
-                  )}
-                </div>
+                )
               )}
             </div>
 

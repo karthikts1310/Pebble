@@ -30,40 +30,66 @@ public class PebbleAlarmReceiver extends BroadcastReceiver {
             return;
         }
 
-        // Stop ringing service & clear any missed notification
-        context.stopService(new Intent(context, PebbleAlarmService.class));
+        if (ACTION_SNOOZE.equals(action)) {
+            JSONObject alarm = PebbleAlarmStore.findAlarm(context, alarmId);
+            int snoozeMins = intent.getIntExtra(
+                EXTRA_SNOOZE_MINS,
+                alarm != null ? alarm.optInt("snoozeMinutes", 10) : 10
+            );
+            performSnooze(context, alarmId, snoozeMins);
+            return;
+        }
 
-        NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (ACTION_DISMISS.equals(action)) {
+            performDismiss(context, alarmId);
+        }
+    }
+
+    public static void performSnooze(Context context, String alarmId, int requestedSnoozeMins) {
+        if (context == null || alarmId == null || alarmId.isEmpty()) return;
+        Context appCtx = context.getApplicationContext();
+
+        appCtx.stopService(new Intent(appCtx, PebbleAlarmService.class));
+
+        NotificationManager nm = (NotificationManager) appCtx.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm != null) {
+            nm.cancel(PebbleAlarmStore.missedNotifIdForAlarm(alarmId));
+        }
+
+        JSONObject alarm = PebbleAlarmStore.findAlarm(appCtx, alarmId);
+        int fallbackMins = alarm != null ? alarm.optInt("snoozeMinutes", 10) : 10;
+        int snoozeMins = Math.max(1, Math.min(120, requestedSnoozeMins > 0 ? requestedSnoozeMins : fallbackMins));
+
+        long now = System.currentTimeMillis();
+        long nextMs = now + snoozeMins * 60_000L;
+        PebbleAlarmStore.updateAlarmSchedule(appCtx, alarmId, nextMs, 0);
+        PebbleAlarmStore.scheduleTrigger(appCtx, alarmId, nextMs);
+        PebbleAlarmStore.appendPendingAction(appCtx, alarmId, "snooze", snoozeMins);
+        PebbleAlarmPlugin.notifyPendingActionsChanged();
+    }
+
+    public static void performDismiss(Context context, String alarmId) {
+        if (context == null || alarmId == null || alarmId.isEmpty()) return;
+        Context appCtx = context.getApplicationContext();
+
+        appCtx.stopService(new Intent(appCtx, PebbleAlarmService.class));
+
+        NotificationManager nm = (NotificationManager) appCtx.getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm != null) {
             nm.cancel(PebbleAlarmStore.missedNotifIdForAlarm(alarmId));
         }
 
         long now = System.currentTimeMillis();
-        JSONObject alarm = PebbleAlarmStore.findAlarm(context, alarmId);
-
-        if (ACTION_SNOOZE.equals(action)) {
-            int snoozeMins = intent.getIntExtra(
-                EXTRA_SNOOZE_MINS,
-                alarm != null ? alarm.optInt("snoozeMinutes", 10) : 10
-            );
-            snoozeMins = Math.max(1, Math.min(120, snoozeMins));
-            long nextMs = now + snoozeMins * 60_000L;
-            PebbleAlarmStore.updateAlarmSchedule(context, alarmId, nextMs, 0);
-            PebbleAlarmStore.scheduleTrigger(context, alarmId, nextMs);
-            PebbleAlarmStore.appendPendingAction(context, alarmId, "snooze", snoozeMins);
-            return;
+        JSONObject alarm = PebbleAlarmStore.findAlarm(appCtx, alarmId);
+        long nextOccurrence = PebbleAlarmStore.findNextUpcomingAfter(alarm, now);
+        if (nextOccurrence > 0) {
+            PebbleAlarmStore.updateAlarmSchedule(appCtx, alarmId, nextOccurrence, 0);
+            PebbleAlarmStore.scheduleTrigger(appCtx, alarmId, nextOccurrence);
+        } else {
+            PebbleAlarmStore.updateAlarmSchedule(appCtx, alarmId, -1L, 0);
+            PebbleAlarmStore.cancelTrigger(appCtx, alarmId);
         }
-
-        if (ACTION_DISMISS.equals(action)) {
-            long nextOccurrence = PebbleAlarmStore.findNextUpcomingAfter(alarm, now);
-            if (nextOccurrence > 0) {
-                PebbleAlarmStore.updateAlarmSchedule(context, alarmId, nextOccurrence, 0);
-                PebbleAlarmStore.scheduleTrigger(context, alarmId, nextOccurrence);
-            } else {
-                PebbleAlarmStore.updateAlarmSchedule(context, alarmId, -1L, 0);
-                PebbleAlarmStore.cancelTrigger(context, alarmId);
-            }
-            PebbleAlarmStore.appendPendingAction(context, alarmId, "dismiss", 0);
-        }
+        PebbleAlarmStore.appendPendingAction(appCtx, alarmId, "dismiss", 0);
+        PebbleAlarmPlugin.notifyPendingActionsChanged();
     }
 }

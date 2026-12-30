@@ -5,6 +5,7 @@ import { LandingAuthGate } from "@/components/landing/LandingAuthGate";
 import { LandingPreview } from "@/components/landing/LandingPreview";
 import { AndroidDownloadButton } from "@/components/landing/AndroidDownloadButton";
 import { PebbleLogo } from "@/components/brand/PebbleLogo";
+import { MobileWelcome } from "@/components/landing/MobileWelcome";
 import { ANDROID_APK_DOWNLOAD_URL } from "@/lib/app-release";
 import "./landing.css";
 
@@ -19,6 +20,10 @@ const features = [
 ];
 
 export default function LandingPage() {
+  if (process.env.NEXT_PUBLIC_CAPACITOR === "1") {
+    return <LandingAuthGate><MobileWelcome /></LandingAuthGate>;
+  }
+
   return (
     <LandingAuthGate>
       <div className="lp-root">

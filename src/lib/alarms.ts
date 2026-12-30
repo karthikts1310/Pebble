@@ -361,24 +361,24 @@ function playSynthesizedTone(preset: SoundPreset) {
 
     if (preset === "fresh" || preset === "soft" || preset === "pulse") {
       // Fallback synthesized wake tone if MP3 playback is unavailable
-      playNote(880, 0, 0.14, "triangle", 0.16);
-      playNote(880, 0.2, 0.14, "triangle", 0.16);
-      playNote(1046.5, 0.4, 0.22, "triangle", 0.18);
+      playNote(880, 0, 0.16, "triangle", 0.28);
+      playNote(880, 0.22, 0.16, "triangle", 0.28);
+      playNote(1046.5, 0.44, 0.26, "triangle", 0.3);
     } else if (preset === "bell") {
       // Resonant bell overtone shimmer
-      playNote(1046.5, 0, 0.65, "sine", 0.15);
-      playNote(1567.98, 0.01, 0.52, "sine", 0.07);
-      playNote(1318.51, 0.36, 0.65, "sine", 0.14);
+      playNote(1046.5, 0, 0.72, "sine", 0.28);
+      playNote(1567.98, 0.01, 0.56, "sine", 0.14);
+      playNote(1318.51, 0.38, 0.72, "sine", 0.26);
     } else {
       // Calm Chime: E5 -> A5 -> C6
-      playNote(659.25, 0, 0.24, "sine", 0.12);
-      playNote(880, 0.17, 0.28, "sine", 0.13);
-      playNote(1046.5, 0.35, 0.38, "sine", 0.14);
+      playNote(659.25, 0, 0.26, "sine", 0.24);
+      playNote(880, 0.18, 0.3, "sine", 0.26);
+      playNote(1046.5, 0.37, 0.44, "sine", 0.28);
     }
 
     setTimeout(() => {
       void ctx.close().catch(() => {});
-    }, 1500);
+    }, 1800);
   } catch {
     // ignore Web Audio autoplay restrictions
   }
@@ -396,12 +396,19 @@ export function playAlarmSoundPulse(
   if (mp3Src && typeof Audio !== "undefined") {
     try {
       const audio = new Audio(mp3Src);
+      audio.volume = 1.0;
       audio.loop = Boolean(options?.loop);
       audio.preload = "auto";
       activeAudioElement = audio;
       audio.addEventListener("ended", () => {
         if (activeAudioElement === audio && !audio.loop) {
           stopAlarmSound();
+        }
+      });
+      audio.addEventListener("error", () => {
+        if (activeAudioElement === audio) {
+          stopAlarmSound();
+          playSynthesizedTone(preset);
         }
       });
       if (!options?.loop && options?.previewMs && options.previewMs > 0) {

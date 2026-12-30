@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { AlarmEditorModal } from "@/components/alarms/AlarmEditorModal";
+import { AndroidAlarmPermissionBanner } from "@/components/alarms/AndroidAlarmPermissionBanner";
 import { Button } from "@/components/ui/Button";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import {
@@ -27,18 +28,13 @@ import {
   formatNextTriggerCountdown,
   loadAlarmsPrefs,
   MAX_ALARM_RETRIES,
-  playAlarmSoundPulse,
   saveAlarmsPrefs,
-  stopAlarmSound,
-  triggerAlarmVibration,
   type AlarmFilterKey,
 } from "@/lib/alarms";
 import {
-  getNativeAlarmPermissions,
   isNativeAndroid,
-  openNativeExactAlarmSettings,
-  requestNativeAlarmPermissions,
-  type NativeAlarmPermissions,
+  previewAlarmTone,
+  stopAlarmPreview,
 } from "@/lib/native-alarms";
 import {
   getNotificationPermissionState,
@@ -140,15 +136,7 @@ function AlarmsView({
   const [alarmToDelete, setAlarmToDelete] = useState<Alarm | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [permOverride, setPermOverride] = useState<NotificationPermState | null>(null);
-  const [nativePerms, setNativePerms] = useState<NativeAlarmPermissions | null>(null);
   const nativeAndroid = isNativeAndroid();
-
-  useEffect(() => {
-    if (!nativeAndroid) return;
-    void getNativeAlarmPermissions().then((res) => {
-      if (res) setNativePerms(res);
-    });
-  }, [nativeAndroid]);
 
   const detectedPerm = useSyncExternalStore<NotificationPermState>(
     () => () => { },
@@ -161,13 +149,14 @@ function AlarmsView({
   const dateFormat = (profile?.date_format ?? "MMM D, YYYY") as DateFormatOption;
   const timeZone = profile?.timezone || undefined;
   const soundEnabled = profile?.sound_enabled ?? true;
+  const vibrationEnabled = profile?.vibration_enabled ?? true;
 
   // Refresh relative countdown labels cleanly every 30s
   useEffect(() => {
     const timer = setInterval(() => setNowMs(Date.now()), 30_000);
     return () => {
       clearInterval(timer);
-      stopAlarmSound();
+      void stopAlarmPreview();
     };
   }, []);
 
@@ -275,46 +264,7 @@ function AlarmsView({
       </div>
 
       {/* Android Native / Browser Push & Sound Status Notice */}
-      {nativeAndroid && nativePerms && (nativePerms.notifications !== "granted" || !nativePerms.exactAlarm) && (
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-[16px] border border-brand-tint-mid bg-surface px-4 py-3.5 shadow-xs">
-          <div className="flex items-start sm:items-center gap-3 min-w-0">
-            <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] bg-selected text-brand">
-              <Bell className="h-4.5 w-4.5" />
-            </span>
-            <div className="min-w-0">
-              <p className="font-heading text-[13.5px] font-bold text-ink">
-                Allow Android alarm permissions
-              </p>
-              <p className="text-[12.5px] text-ink-secondary">
-                Enable notifications and exact alarms so Pebble rings reliably for 30s even when closed.
-              </p>
-            </div>
-          </div>
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            {nativePerms.notifications !== "granted" && (
-              <Button
-                size="sm"
-                variant="soft"
-                onClick={async () => {
-                  const res = await requestNativeAlarmPermissions();
-                  if (res) setNativePerms(res);
-                }}
-              >
-                Allow Notifications
-              </Button>
-            )}
-            {!nativePerms.exactAlarm && (
-              <Button
-                size="sm"
-                variant="secondary"
-                onClick={() => void openNativeExactAlarmSettings()}
-              >
-                Allow Exact Alarms
-              </Button>
-            )}
-          </div>
-        </div>
-      )}
+      {nativeAndroid && <AndroidAlarmPermissionBanner />}
 
       {!nativeAndroid && permState === "default" && (
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-[16px] border border-brand-tint-mid bg-surface px-4 py-3.5 shadow-xs">
@@ -595,8 +545,14 @@ function AlarmsView({
                   <button
                     type="button"
                     onClick={() => {
-                      playAlarmSoundPulse(soundPreset, { previewMs: 8000 });
-                      triggerAlarmVibration(soundPreset);
+                      void previewAlarmTone(soundPreset, {
+                        vibrate: vibrationEnabled,
+                        durationMs: 8000,
+                      }).then((res) => {
+                        if (res.alarmVolumeZero && soundPreset !== "vibrate") {
+                          toast.info("Device Alarm volume is muted — turn up Alarm volume to hear the tone.");
+                        }
+                      });
                     }}
                     title="Preview alarm tone"
                     aria-label={`Preview tone for ${alarm.title}`}

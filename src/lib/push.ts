@@ -132,6 +132,54 @@ export async function showLocalNotification(opts: {
   }
 }
 
+export async function hasActiveWebPushSubscription(): Promise<boolean> {
+  if (
+    typeof window === "undefined" ||
+    isNativeAndroid() ||
+    !("serviceWorker" in navigator) ||
+    !("PushManager" in window)
+  ) {
+    return false;
+  }
+  try {
+    const registration = await navigator.serviceWorker.ready;
+    const subscription = await registration.pushManager.getSubscription();
+    return Boolean(subscription);
+  } catch {
+    return false;
+  }
+}
+
+export async function revokeWebPushSubscription(): Promise<{ revoked: boolean }> {
+  if (
+    typeof window === "undefined" ||
+    !("serviceWorker" in navigator) ||
+    !("PushManager" in window)
+  ) {
+    return { revoked: false };
+  }
+
+  try {
+    const registration = await navigator.serviceWorker.ready;
+    const subscription = await registration.pushManager.getSubscription();
+    if (!subscription) {
+      return { revoked: false };
+    }
+    const endpoint = subscription.endpoint;
+    await subscription.unsubscribe().catch(() => false);
+    if (endpoint) {
+      await fetch(apiUrl("/api/push/subscribe"), {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ endpoint }),
+      }).catch(() => {});
+    }
+    return { revoked: true };
+  } catch {
+    return { revoked: false };
+  }
+}
+
 export async function closeTaskNotification(todoId: string) {
   if (typeof window === "undefined" || !("serviceWorker" in navigator)) return;
   try {

@@ -6,6 +6,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.Build;
+import com.trexasoft.pebble.R;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -51,6 +52,14 @@ public final class PebbleAlarmStore {
 
     public static boolean isVibrationEnabled(Context context) {
         return prefs(context).getBoolean(KEY_VIBRATION_ENABLED, true);
+    }
+
+    public static int rawResourceForPreset(String soundPreset) {
+        if ("soft".equals(soundPreset)) return R.raw.pebble_soft;
+        if ("pulse".equals(soundPreset)) return R.raw.pebble_pulse;
+        if ("chime".equals(soundPreset)) return R.raw.pebble_chime;
+        if ("bell".equals(soundPreset)) return R.raw.pebble_bell;
+        return R.raw.pebble_fresh;
     }
 
     public static synchronized JSONObject findAlarm(Context context, String alarmId) {

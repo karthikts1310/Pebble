@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import {
   Bell,
   BriefcaseBusiness,
@@ -30,14 +30,16 @@ import { clearPersistedAuthIdentity, signOutSafely } from "@/lib/auth-persistenc
 import { clearUserLocalData } from "@/lib/db/dexie";
 import {
   cancelAllNativeAlarms,
-  getNativeAlarmPermissions,
-  isNativeAndroid,
   openNativeBatterySettings,
-  openNativeExactAlarmSettings,
-  requestNativeAlarmPermissions,
-  type NativeAlarmPermissions,
+  setNativeAudioPrefs,
+  syncNativeAlarms,
 } from "@/lib/native-alarms";
-import { requestPushPermissionAndSubscribe } from "@/lib/push";
+import {
+  hasActiveWebPushSubscription,
+  requestPushPermissionAndSubscribe,
+  revokeWebPushSubscription,
+} from "@/lib/push";
+import { useNativeAlarmPermissions } from "@/lib/use-native-alarm-permissions";
 import { PEBBLE_APP_VERSION } from "@/lib/app-release";
 import { apiUrl } from "@/lib/routes";
 import { createClient } from "@/lib/supabase/client";
@@ -79,8 +81,35 @@ export default function SettingsPage() {
   const [passwordModalOpen, setPasswordModalOpen] = useState(false);
 
   const [pushOverride, setPushOverride] = useState<NotificationPermission | null>(null);
-  const [nativePerms, setNativePerms] = useState<NativeAlarmPermissions | null>(null);
-  const nativeAndroid = isNativeAndroid();
+  const [hasWebPushSub, setHasWebPushSub] = useState(false);
+  const [revokingWebPush, setRevokingWebPush] = useState(false);
+  const allAlarms = useWorkspaceStore((s) => s.allAlarms);
+
+  const handleSyncAlarmsOnPermChange = useCallback(() => {
+    const workspaceNames: Record<string, string> = {};
+    for (const ws of workspaces) {
+      workspaceNames[ws.id] = ws.name;
+    }
+    void syncNativeAlarms(allAlarms, {
+      timeFormat: (profile?.time_format ?? "12h") as TimeFormatOption,
+      soundEnabled: profile?.sound_enabled ?? true,
+      vibrationEnabled: profile?.vibration_enabled ?? true,
+      workspaceNames,
+    });
+  }, [allAlarms, workspaces, profile?.time_format, profile?.sound_enabled, profile?.vibration_enabled]);
+
+  const {
+    nativeAndroid,
+    perms: nativePerms,
+    allowNotifications,
+    allowExactAlarms,
+    revokeNotifications,
+    revokeExactAlarms,
+  } = useNativeAlarmPermissions({
+    onPermissionsGranted: handleSyncAlarmsOnPermChange,
+    onPermissionsRevoked: handleSyncAlarmsOnPermChange,
+  });
+
   const detectedPushState = useSyncExternalStore<NotificationPermission | "unsupported">(
     () => () => {},
     () => ("Notification" in window ? Notification.permission : "unsupported"),
@@ -88,10 +117,10 @@ export default function SettingsPage() {
   );
   const pushState = pushOverride ?? detectedPushState;
 
-  const refreshNativePerms = async () => {
-    const res = await getNativeAlarmPermissions();
-    if (res) setNativePerms(res);
-  };
+  useEffect(() => {
+    if (nativeAndroid) return;
+    void hasActiveWebPushSubscription().then(setHasWebPushSub);
+  }, [nativeAndroid, pushState]);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleteConfirm, setDeleteConfirm] = useState("");
   const [deleting, setDeleting] = useState(false);
@@ -171,8 +200,24 @@ export default function SettingsPage() {
       return;
     }
     setPushOverride(res.permission);
+    setHasWebPushSub(res.subscribed);
     if (res.permission === "granted") toast.success("Notifications enabled for Pebble.");
     else if (res.permission === "denied") toast.error("Notifications are blocked in browser settings.");
+  };
+
+  const handleRevokeWebPush = async () => {
+    setRevokingWebPush(true);
+    try {
+      const res = await revokeWebPushSubscription();
+      setHasWebPushSub(false);
+      if (res.revoked) {
+        toast.success("Push alerts revoked for this device.");
+      } else {
+        toast.info("No active push subscription found on this browser.");
+      }
+    } finally {
+      setRevokingWebPush(false);
+    }
   };
 
   const handleSignOut = async () => {
@@ -604,58 +649,125 @@ export default function SettingsPage() {
         </div>
 
         {nativeAndroid ? (
-          <div className="space-y-3">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-[12px] border border-hairline bg-canvas p-4">
-              <div>
-                <p className="font-heading text-[14px] font-semibold text-ink">
-                  Android Alarm &amp; Notification Permissions
-                </p>
+          <div className="space-y-2.5">
+            {/* Android Notification Permission Row */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-[12px] border border-hairline bg-canvas p-3.5">
+              <div className="space-y-0.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="font-heading text-[14px] font-semibold text-ink">
+                    Notifications
+                  </p>
+                  <span
+                    className={cn(
+                      "rounded-full px-2 py-0.5 font-heading text-[10.5px] font-semibold",
+                      nativePerms?.notifications === "granted"
+                        ? "bg-[#ECFDF3] text-[#047857]"
+                        : "bg-[#FFF1F2] text-[#BE123C]"
+                    )}
+                  >
+                    {nativePerms
+                      ? nativePerms.notifications === "granted"
+                        ? "Allowed"
+                        : nativePerms.notifications === "denied"
+                          ? "Denied"
+                          : "Not set"
+                      : "Checking..."}
+                  </span>
+                </div>
                 <p className="text-[12.5px] text-ink-secondary">
-                  Notifications:{" "}
-                  <span className="font-semibold text-ink capitalize">
-                    {nativePerms?.notifications ?? "Check status"}
-                  </span>{" "}
-                  · Exact Alarms:{" "}
-                  <span className="font-semibold text-ink">
+                  {nativePerms?.notifications === "granted"
+                    ? "Pebble can display alarm and reminder alerts. Revoke in device settings anytime."
+                    : "Allow notifications so Pebble can show lockscreen alarm and reminder alerts."}
+                </p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                {nativePerms?.notifications === "granted" ? (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => void revokeNotifications()}
+                  >
+                    Revoke
+                  </Button>
+                ) : (
+                  <Button
+                    size="sm"
+                    variant="soft"
+                    onClick={() => void allowNotifications()}
+                  >
+                    Allow
+                  </Button>
+                )}
+              </div>
+            </div>
+
+            {/* Android Exact Alarm Permission Row */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-[12px] border border-hairline bg-canvas p-3.5">
+              <div className="space-y-0.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="font-heading text-[14px] font-semibold text-ink">
+                    Exact Alarms
+                  </p>
+                  <span
+                    className={cn(
+                      "rounded-full px-2 py-0.5 font-heading text-[10.5px] font-semibold",
+                      nativePerms?.exactAlarm
+                        ? "bg-[#ECFDF3] text-[#047857]"
+                        : "bg-[#FFFBEB] text-[#B45309]"
+                    )}
+                  >
                     {nativePerms
                       ? nativePerms.exactAlarm
                         ? "Allowed"
                         : "Restricted"
-                      : "Check status"}
+                      : "Checking..."}
                   </span>
+                </div>
+                <p className="text-[12.5px] text-ink-secondary">
+                  {nativePerms?.exactAlarm
+                    ? "Alarms & reminders permission is active. Revoke in device settings if needed."
+                    : "Allow exact alarms so scheduled alarms ring on time even when Pebble is closed."}
                 </p>
               </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  size="sm"
-                  variant="soft"
-                  onClick={async () => {
-                    const res = await requestNativeAlarmPermissions();
-                    if (res) {
-                      setNativePerms(res);
-                      toast.success("Permissions updated");
-                    } else {
-                      await refreshNativePerms();
-                    }
-                  }}
-                >
-                  Allow Permissions
-                </Button>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  onClick={() => void openNativeExactAlarmSettings()}
-                >
-                  Exact Alarm Settings
-                </Button>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  onClick={() => void openNativeBatterySettings()}
-                >
-                  Battery Settings
-                </Button>
+              <div className="flex items-center gap-2 shrink-0">
+                {nativePerms?.exactAlarm ? (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => void revokeExactAlarms()}
+                  >
+                    Revoke
+                  </Button>
+                ) : (
+                  <Button
+                    size="sm"
+                    variant="soft"
+                    onClick={() => void allowExactAlarms()}
+                  >
+                    Allow Alarms
+                  </Button>
+                )}
               </div>
+            </div>
+
+            {/* Battery Optimization Helper */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-[12px] border border-hairline bg-canvas p-3.5">
+              <div>
+                <p className="font-heading text-[13.5px] font-semibold text-ink">
+                  Background Reliability
+                </p>
+                <p className="text-[12px] text-ink-secondary">
+                  Disable battery restrictions if alarms are delayed when your screen is off.
+                </p>
+              </div>
+              <Button
+                size="sm"
+                variant="secondary"
+                className="shrink-0 self-start sm:self-auto"
+                onClick={() => void openNativeBatterySettings()}
+              >
+                Battery Settings
+              </Button>
             </div>
           </div>
         ) : (
@@ -669,13 +781,33 @@ export default function SettingsPage() {
                 <span className="font-semibold text-ink capitalize">
                   {pushState === "unsupported" ? "Not supported" : pushState}
                 </span>
+                {pushState === "granted" && !hasWebPushSub
+                  ? " · Push notifications unsubscribed on this device"
+                  : ""}
               </p>
             </div>
-            {pushState === "default" && (
-              <Button size="sm" variant="soft" onClick={() => void handleRequestNotification()}>
-                Enable Notifications
-              </Button>
-            )}
+            <div className="flex items-center gap-2 shrink-0">
+              {pushState === "default" && (
+                <Button size="sm" variant="soft" onClick={() => void handleRequestNotification()}>
+                  Enable Notifications
+                </Button>
+              )}
+              {pushState === "granted" && hasWebPushSub && (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  loading={revokingWebPush}
+                  onClick={() => void handleRevokeWebPush()}
+                >
+                  Revoke Push
+                </Button>
+              )}
+              {pushState === "granted" && !hasWebPushSub && (
+                <Button size="sm" variant="soft" onClick={() => void handleRequestNotification()}>
+                  Re-enable Push
+                </Button>
+              )}
+            </div>
           </div>
         )}
 
@@ -684,13 +816,13 @@ export default function SettingsPage() {
             {
               key: "sound_enabled" as const,
               title: "Sound effects & alarm chime",
-              desc: "Play gentle chimes when reminders trigger while Pebble is open.",
+              desc: "Play alarm tones and reminder chimes when alarms or alerts trigger.",
               val: profile?.sound_enabled ?? true,
             },
             {
               key: "vibration_enabled" as const,
-              title: "Vibration (Mobile)",
-              desc: "Use subtle device vibration on Android for alarms and reminders.",
+              title: "Vibrate for alarms & reminders",
+              desc: "Vibrate your mobile device when alarms ring, reminders trigger, or tones are previewed.",
               val: profile?.vibration_enabled ?? true,
             },
           ].map((item) => (
@@ -703,7 +835,20 @@ export default function SettingsPage() {
                 type="button"
                 role="switch"
                 aria-checked={item.val}
-                onClick={() => void updateProfile({ [item.key]: !item.val })}
+                onClick={() => {
+                  const nextVal = !item.val;
+                  const nextSound =
+                    item.key === "sound_enabled" ? nextVal : (profile?.sound_enabled ?? true);
+                  const nextVib =
+                    item.key === "vibration_enabled"
+                      ? nextVal
+                      : (profile?.vibration_enabled ?? true);
+                  void updateProfile({ [item.key]: nextVal });
+                  void setNativeAudioPrefs({
+                    soundEnabled: nextSound,
+                    vibrationEnabled: nextVib,
+                  });
+                }}
                 className={cn(
                   "relative inline-flex h-6 w-11 shrink-0 rounded-full transition-colors cursor-pointer",
                   item.val ? "bg-brand" : "bg-[#D9D4E8]"

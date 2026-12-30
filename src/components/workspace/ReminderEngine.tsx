@@ -15,10 +15,13 @@ import {
   triggerAlarmVibration,
 } from "@/lib/alarms";
 import {
+  addNativeAlarmListener,
   consumeNativePendingActions,
   isNativeAndroid,
+  setNativeInAppAlarmRinging,
   stopNativeAlarmRing,
   syncNativeAlarms,
+  triggerPreferredVibration,
 } from "@/lib/native-alarms";
 import {
   getNotificationPermissionState,
@@ -61,6 +64,22 @@ export function ReminderEngine() {
   const firedEventKeysRef = useRef<Set<string>>(new Set());
   const firedAlarmKeysRef = useRef<Set<string>>(new Set());
   const pushSyncedRef = useRef(false);
+  const ringingAlarmIdRef = useRef<string | null>(null);
+  const ringingTodoRef = useRef(ringingTodoId);
+  const ringingEventRef = useRef(ringingEventId);
+  const nativeReconcilingRef = useRef(false);
+
+  useEffect(() => {
+    ringingAlarmIdRef.current = ringingAlarmId;
+  }, [ringingAlarmId]);
+
+  useEffect(() => {
+    ringingTodoRef.current = ringingTodoId;
+  }, [ringingTodoId]);
+
+  useEffect(() => {
+    ringingEventRef.current = ringingEventId;
+  }, [ringingEventId]);
 
   const ringingAlarm = ringingAlarmId
     ? alarms.find(
@@ -95,37 +114,91 @@ export function ReminderEngine() {
   const tz = profile?.timezone || undefined;
   const nativeAndroid = isNativeAndroid();
 
-  // Reconcile Snooze/Dismiss actions triggered from Android lockscreen notifications while closed
+  // Reconcile Snooze/Dismiss actions triggered from Android lockscreen notifications or hardware keys
   const reconcileNativeActions = useCallback(async () => {
     if (!hydrated || !nativeAndroid) return;
-    const pending = await consumeNativePendingActions();
-    const currentAlarms = useWorkspaceStore.getState().allAlarms;
-    for (const act of pending) {
-      const target = currentAlarms.find((a) => a.id === act.alarmId);
-      if (!target || !target.is_active) continue;
-      if (act.action === "snooze") {
-        snoozeAlarm(act.alarmId, act.snoozeMinutes);
-      } else if (act.action === "dismiss") {
-        dismissAlarm(act.alarmId);
+    nativeReconcilingRef.current = true;
+    try {
+      const pending = await consumeNativePendingActions();
+      const currentAlarms = useWorkspaceStore.getState().allAlarms;
+      for (const act of pending) {
+        const target = currentAlarms.find((a) => a.id === act.alarmId);
+        if (!target || !target.is_active) continue;
+        if (act.action === "snooze") {
+          const mins = act.snoozeMinutes ?? target.snooze_minutes ?? 10;
+          snoozeAlarm(act.alarmId, act.snoozeMinutes);
+          if (ringingAlarmIdRef.current === act.alarmId) {
+            stopAlarmSound();
+            setRingingAlarmId(null);
+            toast.success(`Snoozed for ${mins} minutes`);
+          }
+        } else if (act.action === "dismiss") {
+          dismissAlarm(act.alarmId);
+          if (ringingAlarmIdRef.current === act.alarmId) {
+            stopAlarmSound();
+            setRingingAlarmId(null);
+            toast.success("Alarm dismissed");
+          }
+        }
       }
+    } finally {
+      nativeReconcilingRef.current = false;
     }
   }, [hydrated, nativeAndroid, snoozeAlarm, dismissAlarm]);
 
   useEffect(() => {
     if (!hydrated || !nativeAndroid) return;
     void reconcileNativeActions();
-    let listenerHandle: { remove: () => Promise<void> } | null = null;
+    let appHandle: { remove: () => Promise<void> } | null = null;
+    let actionHandle: { remove: () => Promise<void> } | null = null;
+    let hardwareSnoozeHandle: { remove: () => Promise<void> } | null = null;
+
     void CapacitorApp.addListener("appStateChange", ({ isActive }) => {
       if (isActive) {
         void reconcileNativeActions();
       }
     }).then((handle) => {
-      listenerHandle = handle;
+      appHandle = handle;
     });
+
+    void addNativeAlarmListener("pendingActionsChanged", () => {
+      void reconcileNativeActions();
+    }).then((handle) => {
+      actionHandle = handle;
+    });
+
+    void addNativeAlarmListener("hardwareSnooze", () => {
+      if (ringingTodoRef.current) {
+        const tid = ringingTodoRef.current;
+        stopAlarmSound();
+        updateTodo(tid, {
+          next_notify_at: computeSnoozeIso(10),
+          notified_at: null,
+        });
+        setRingingTodoId(null);
+        toast.success("Snoozed for 10 minutes");
+        return;
+      }
+      if (ringingEventRef.current) {
+        const eid = ringingEventRef.current;
+        stopAlarmSound();
+        updateEvent(eid, {
+          next_notify_at: computeSnoozeIso(10),
+          notified_at: null,
+        });
+        setRingingEventId(null);
+        toast.success("Snoozed for 10 minutes");
+      }
+    }).then((handle) => {
+      hardwareSnoozeHandle = handle;
+    });
+
     return () => {
-      if (listenerHandle) void listenerHandle.remove();
+      if (appHandle) void appHandle.remove();
+      if (actionHandle) void actionHandle.remove();
+      if (hardwareSnoozeHandle) void hardwareSnoozeHandle.remove();
     };
-  }, [hydrated, nativeAndroid, reconcileNativeActions]);
+  }, [hydrated, nativeAndroid, reconcileNativeActions, updateTodo, updateEvent]);
 
   // Keep Android native AlarmManager synced whenever alarms or audio preferences change
   useEffect(() => {
@@ -152,7 +225,7 @@ export function ReminderEngine() {
   }, [hydrated, nativeAndroid]);
 
   const checkDueItems = useCallback(() => {
-    if (!hydrated) return;
+    if (!hydrated || nativeReconcilingRef.current) return;
     const nowMs = Date.now();
 
     // 1. Check standalone alarms
@@ -231,7 +304,7 @@ export function ReminderEngine() {
       }
 
       if (vibrationEnabled) {
-        triggerAlarmVibration(todo.reminder_type === "alarm" ? "pulse" : "chime");
+        void triggerPreferredVibration(todo.reminder_type === "alarm" ? "pulse" : "chime", true);
       }
 
       if (todo.reminder_type === "alarm") {
@@ -288,7 +361,7 @@ export function ReminderEngine() {
       }
 
       if (vibrationEnabled) {
-        triggerAlarmVibration(evt.reminder_type === "alarm" ? "pulse" : "chime");
+        void triggerPreferredVibration(evt.reminder_type === "alarm" ? "pulse" : "chime", true);
       }
 
       if (evt.reminder_type === "alarm") {
@@ -319,9 +392,21 @@ export function ReminderEngine() {
 
   useEffect(() => {
     if (!hydrated) return;
-    const initial = setTimeout(checkDueItems, 1000);
+    const initial = setTimeout(() => {
+      if (nativeAndroid) {
+        void reconcileNativeActions().then(() => checkDueItems());
+      } else {
+        checkDueItems();
+      }
+    }, 1000);
     const interval = setInterval(checkDueItems, 5_000);
-    const onFocus = () => checkDueItems();
+    const onFocus = () => {
+      if (nativeAndroid) {
+        void reconcileNativeActions().then(() => checkDueItems());
+      } else {
+        checkDueItems();
+      }
+    };
     window.addEventListener("focus", onFocus);
     document.addEventListener("visibilitychange", onFocus);
     return () => {
@@ -330,7 +415,7 @@ export function ReminderEngine() {
       window.removeEventListener("focus", onFocus);
       document.removeEventListener("visibilitychange", onFocus);
     };
-  }, [hydrated, checkDueItems]);
+  }, [hydrated, nativeAndroid, reconcileNativeActions, checkDueItems]);
 
   // 30-second foreground ring loop for active standalone alarm
   useEffect(() => {
@@ -376,12 +461,27 @@ export function ReminderEngine() {
 
   // Repeat Modern Reminder tone while Task or Event Alarm modal is open
   useEffect(() => {
-    if ((!ringingTodo && !ringingEvent) || !soundEnabled) return;
-    playAlarmSoundPulse(DEFAULT_ALARM_SOUND_PRESET, { loop: true });
+    const active = Boolean(ringingTodo || ringingEvent);
+    if (nativeAndroid) {
+      void setNativeInAppAlarmRinging(active);
+    }
+    if (!active) return;
+    if (soundEnabled) {
+      playAlarmSoundPulse(DEFAULT_ALARM_SOUND_PRESET, { loop: true });
+    }
+    const vibTimer = vibrationEnabled
+      ? setInterval(() => {
+          void triggerPreferredVibration("pulse", true);
+        }, 2800)
+      : null;
     return () => {
       stopAlarmSound();
+      if (vibTimer) clearInterval(vibTimer);
+      if (nativeAndroid) {
+        void setNativeInAppAlarmRinging(false);
+      }
     };
-  }, [ringingTodo, ringingEvent, soundEnabled]);
+  }, [ringingTodo, ringingEvent, nativeAndroid, soundEnabled, vibrationEnabled]);
 
   // Standalone Alarm Ringing Modal
   if (ringingAlarm) {

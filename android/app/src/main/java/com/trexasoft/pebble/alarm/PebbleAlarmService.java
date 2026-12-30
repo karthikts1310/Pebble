@@ -5,24 +5,32 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.ServiceInfo;
 import android.content.res.AssetFileDescriptor;
+import android.database.ContentObserver;
 import android.media.AudioAttributes;
+import android.media.AudioManager;
 import android.media.MediaPlayer;
 import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.os.VibratorManager;
+import android.provider.Settings;
 import androidx.annotation.Nullable;
 import androidx.core.app.NotificationCompat;
+import androidx.core.content.ContextCompat;
 import com.trexasoft.pebble.MainActivity;
 import com.trexasoft.pebble.R;
 import org.json.JSONObject;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public class PebbleAlarmService extends Service {
     public static final String ACTION_RING = "com.trexasoft.pebble.alarm.ACTION_RING";
@@ -32,16 +40,54 @@ public class PebbleAlarmService extends Service {
     private static final String CHANNEL_MISSED_ID = "pebble_alarm_missed_v1";
     private static final int FOREGROUND_NOTIF_ID = 71001;
     private static final long RING_DURATION_MS = 30_000L;
+    private static final String VOLUME_CHANGED_ACTION = "android.media.VOLUME_CHANGED_ACTION";
+    private static final String EXTRA_VOLUME_STREAM_TYPE = "android.media.EXTRA_VOLUME_STREAM_TYPE";
+    private static final String EXTRA_VOLUME_STREAM_VALUE = "android.media.EXTRA_VOLUME_STREAM_VALUE";
+    private static final String EXTRA_PREV_VOLUME_STREAM_VALUE = "android.media.EXTRA_PREV_VOLUME_STREAM_VALUE";
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private static volatile String currentRingingAlarmId = null;
+    private static final AtomicBoolean snoozeTriggered = new AtomicBoolean(false);
+    private static volatile int initialAlarmVolume = -1;
+    private static volatile long ringStartedAtElapsedMs = 0L;
+
     private MediaPlayer mediaPlayer;
     private Vibrator vibrator;
     private Runnable timeoutRunnable;
     private String activeAlarmId;
+    private BroadcastReceiver hardwareReceiver;
+    private ContentObserver volumeObserver;
+    private boolean hardwareWatchersRegistered = false;
 
     public static String getCurrentRingingAlarmId() {
         return currentRingingAlarmId;
+    }
+
+    public static boolean snoozeActiveAlarm(Context context) {
+        String alarmId = currentRingingAlarmId;
+        if (alarmId == null || alarmId.isEmpty()) return false;
+        if (!snoozeTriggered.compareAndSet(false, true)) return false;
+        currentRingingAlarmId = null;
+
+        Context appCtx = context.getApplicationContext();
+        restoreInitialAlarmVolume(appCtx);
+        JSONObject alarm = PebbleAlarmStore.findAlarm(appCtx, alarmId);
+        int snoozeMins = alarm != null ? alarm.optInt("snoozeMinutes", 10) : 10;
+        PebbleAlarmReceiver.performSnooze(appCtx, alarmId, snoozeMins);
+        return true;
+    }
+
+    private static void restoreInitialAlarmVolume(Context context) {
+        int savedVol = initialAlarmVolume;
+        if (savedVol < 0) return;
+        try {
+            AudioManager am = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
+            if (am != null && am.getStreamVolume(AudioManager.STREAM_ALARM) != savedVol) {
+                am.setStreamVolume(AudioManager.STREAM_ALARM, savedVol, 0);
+            }
+        } catch (SecurityException | IllegalArgumentException ignored) {
+            // Do Not Disturb policies may restrict programmatic volume updates on some devices
+        }
     }
 
     @Override
@@ -75,6 +121,11 @@ public class PebbleAlarmService extends Service {
         stopRingingResources();
         activeAlarmId = alarmId;
         currentRingingAlarmId = alarmId;
+        snoozeTriggered.set(false);
+        ringStartedAtElapsedMs = SystemClock.elapsedRealtime();
+
+        AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+        initialAlarmVolume = am != null ? am.getStreamVolume(AudioManager.STREAM_ALARM) : -1;
 
         String title = alarm.optString("title", "Alarm");
         String workspaceName = alarm.optString("workspaceName", "");
@@ -111,9 +162,12 @@ public class PebbleAlarmService extends Service {
         if (soundEnabled && !"vibrate".equals(soundPreset)) {
             startSoundLoop(soundPreset);
         }
-        if (vibrationEnabled || "vibrate".equals(soundPreset)) {
+        if (vibrationEnabled) {
             startVibrationLoop();
         }
+
+        startHardwareSnoozeWatchers();
+        MainActivity.syncAlarmWindowState(true);
 
         timeoutRunnable = () -> {
             stopRingingResources();
@@ -124,6 +178,82 @@ public class PebbleAlarmService extends Service {
         handler.postDelayed(timeoutRunnable, RING_DURATION_MS);
 
         return START_NOT_STICKY;
+    }
+
+    private void startHardwareSnoozeWatchers() {
+        if (hardwareWatchersRegistered) return;
+        hardwareWatchersRegistered = true;
+
+        hardwareReceiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                if (intent == null || currentRingingAlarmId == null) return;
+                String act = intent.getAction();
+                if (Intent.ACTION_SCREEN_OFF.equals(act)) {
+                    snoozeActiveAlarm(context);
+                    return;
+                }
+                if (VOLUME_CHANGED_ACTION.equals(act)) {
+                    if (SystemClock.elapsedRealtime() - ringStartedAtElapsedMs < 350L) return;
+                    int streamType = intent.getIntExtra(EXTRA_VOLUME_STREAM_TYPE, -1);
+                    int newVal = intent.getIntExtra(EXTRA_VOLUME_STREAM_VALUE, -1);
+                    int prevVal = intent.getIntExtra(EXTRA_PREV_VOLUME_STREAM_VALUE, -1);
+                    boolean isRelevantStream =
+                        streamType == AudioManager.STREAM_ALARM ||
+                        streamType == AudioManager.STREAM_RING ||
+                        streamType == AudioManager.STREAM_MUSIC;
+                    if (isRelevantStream && newVal != prevVal) {
+                        snoozeActiveAlarm(context);
+                    }
+                }
+            }
+        };
+
+        IntentFilter filter = new IntentFilter();
+        filter.addAction(Intent.ACTION_SCREEN_OFF);
+        filter.addAction(VOLUME_CHANGED_ACTION);
+        ContextCompat.registerReceiver(this, hardwareReceiver, filter, ContextCompat.RECEIVER_EXPORTED);
+
+        volumeObserver = new ContentObserver(handler) {
+            @Override
+            public void onChange(boolean selfChange) {
+                if (currentRingingAlarmId == null) return;
+                if (SystemClock.elapsedRealtime() - ringStartedAtElapsedMs < 350L) return;
+                AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+                if (am != null && initialAlarmVolume >= 0) {
+                    int nowVol = am.getStreamVolume(AudioManager.STREAM_ALARM);
+                    if (nowVol != initialAlarmVolume) {
+                        snoozeActiveAlarm(PebbleAlarmService.this);
+                    }
+                }
+            }
+        };
+        try {
+            getContentResolver().registerContentObserver(
+                Settings.System.CONTENT_URI,
+                true,
+                volumeObserver
+            );
+        } catch (Exception ignored) {
+            volumeObserver = null;
+        }
+    }
+
+    private void stopHardwareSnoozeWatchers() {
+        if (!hardwareWatchersRegistered) return;
+        hardwareWatchersRegistered = false;
+        if (hardwareReceiver != null) {
+            try {
+                unregisterReceiver(hardwareReceiver);
+            } catch (Exception ignored) {}
+            hardwareReceiver = null;
+        }
+        if (volumeObserver != null) {
+            try {
+                getContentResolver().unregisterContentObserver(volumeObserver);
+            } catch (Exception ignored) {}
+            volumeObserver = null;
+        }
     }
 
     private void handleUnansweredTimeout(
@@ -286,11 +416,7 @@ public class PebbleAlarmService extends Service {
     }
 
     private void startSoundLoop(String soundPreset) {
-        int rawRes = R.raw.pebble_fresh;
-        if ("soft".equals(soundPreset)) rawRes = R.raw.pebble_soft;
-        else if ("pulse".equals(soundPreset)) rawRes = R.raw.pebble_pulse;
-        else if ("chime".equals(soundPreset)) rawRes = R.raw.pebble_chime;
-        else if ("bell".equals(soundPreset)) rawRes = R.raw.pebble_bell;
+        int rawRes = PebbleAlarmStore.rawResourceForPreset(soundPreset);
 
         MediaPlayer mp = null;
         try (AssetFileDescriptor afd = getResources().openRawResourceFd(rawRes)) {
@@ -339,6 +465,7 @@ public class PebbleAlarmService extends Service {
     }
 
     private void stopRingingResources() {
+        stopHardwareSnoozeWatchers();
         if (timeoutRunnable != null) {
             handler.removeCallbacks(timeoutRunnable);
             timeoutRunnable = null;
@@ -366,6 +493,8 @@ public class PebbleAlarmService extends Service {
         }
         activeAlarmId = null;
         currentRingingAlarmId = null;
+        initialAlarmVolume = -1;
+        MainActivity.syncAlarmWindowState(false);
     }
 
     @Override
