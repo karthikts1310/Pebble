@@ -7,6 +7,7 @@ import {
   getNativeAlarmPermissions,
   isNativeAndroid,
   openNativeExactAlarmSettings,
+  openNativeFullScreenIntentSettings,
   openNativeNotificationSettings,
   requestNativeAlarmPermissions,
   type NativeAlarmPermissions,
@@ -15,8 +16,10 @@ import {
 type PendingIntentKind =
   | "notifications"
   | "exactAlarm"
+  | "fullScreenIntent"
   | "revoke-notifications"
   | "revoke-exactAlarm"
+  | "revoke-fullScreenIntent"
   | null;
 
 export interface UseNativeAlarmPermissionsOptions {
@@ -72,16 +75,22 @@ export function useNativeAlarmPermissions(
       const notifGranted =
         prev.notifications !== "granted" && next.notifications === "granted";
       const exactGranted = !prev.exactAlarm && next.exactAlarm;
+      const fullScreenGranted = !prev.fullScreenIntent && next.fullScreenIntent;
       const notifRevoked =
         prev.notifications === "granted" && next.notifications !== "granted";
       const exactRevoked = prev.exactAlarm && !next.exactAlarm;
+      const fullScreenRevoked = prev.fullScreenIntent && !next.fullScreenIntent;
 
-      if (notifGranted || exactGranted) {
+      if (notifGranted || exactGranted || fullScreenGranted) {
         pendingIntentRef.current = null;
         setHintMessage(null);
 
         let message: string;
-        if (notifGranted && exactGranted) {
+        if (fullScreenGranted && next.notifications === "granted" && next.exactAlarm) {
+          message = "Lock-screen alarm permission granted! Alarms are ready.";
+        } else if (fullScreenGranted) {
+          message = "Lock-screen alarm display enabled!";
+        } else if (notifGranted && exactGranted) {
           message = "Alarm & notification permissions granted!";
         } else if (exactGranted && next.notifications === "granted") {
           message = "Alarm permission granted! Pebble will ring reliably.";
@@ -98,7 +107,12 @@ export function useNativeAlarmPermissions(
         toast.success(message);
         onGrantedRef.current?.(next);
 
-        if (next.notifications === "granted" && next.exactAlarm && autoDismissMs > 0) {
+        if (
+          next.notifications === "granted" &&
+          next.exactAlarm &&
+          next.fullScreenIntent &&
+          autoDismissMs > 0
+        ) {
           dismissTimerRef.current = setTimeout(() => {
             setGrantedFeedback(null);
           }, autoDismissMs);
@@ -106,7 +120,7 @@ export function useNativeAlarmPermissions(
         return;
       }
 
-      if (notifRevoked || exactRevoked) {
+      if (notifRevoked || exactRevoked || fullScreenRevoked) {
         pendingIntentRef.current = null;
         clearDismissTimer();
         setGrantedFeedback(null);
@@ -115,8 +129,10 @@ export function useNativeAlarmPermissions(
           toast.info("Notification and alarm permissions revoked");
         } else if (notifRevoked) {
           toast.info("Notification permission revoked");
-        } else {
+        } else if (exactRevoked) {
           toast.info("Alarm permission revoked");
+        } else {
+          toast.info("Lock-screen alarm display disabled");
         }
         onRevokedRef.current?.(next);
         return;
@@ -132,6 +148,10 @@ export function useNativeAlarmPermissions(
         } else if (pending === "notifications" && next.notifications !== "granted") {
           setHintMessage(
             "Notifications are still off. Enable notifications in device settings, then return here."
+          );
+        } else if (pending === "fullScreenIntent" && !next.fullScreenIntent) {
+          setHintMessage(
+            "Lock-screen alarm display is still off. Turn on full-screen notifications in device settings, then return here."
           );
         }
       }
@@ -211,6 +231,13 @@ export function useNativeAlarmPermissions(
     await openNativeExactAlarmSettings();
   }, [nativeAndroid]);
 
+  const allowFullScreenIntent = useCallback(async () => {
+    if (!nativeAndroid) return;
+    setHintMessage(null);
+    pendingIntentRef.current = "fullScreenIntent";
+    await openNativeFullScreenIntentSettings();
+  }, [nativeAndroid]);
+
   const revokeNotifications = useCallback(async () => {
     if (!nativeAndroid) return;
     pendingIntentRef.current = "revoke-notifications";
@@ -223,6 +250,12 @@ export function useNativeAlarmPermissions(
     await openNativeExactAlarmSettings();
   }, [nativeAndroid]);
 
+  const revokeFullScreenIntent = useCallback(async () => {
+    if (!nativeAndroid) return;
+    pendingIntentRef.current = "revoke-fullScreenIntent";
+    await openNativeFullScreenIntentSettings();
+  }, [nativeAndroid]);
+
   return {
     nativeAndroid,
     perms,
@@ -232,7 +265,9 @@ export function useNativeAlarmPermissions(
     refresh,
     allowNotifications,
     allowExactAlarms,
+    allowFullScreenIntent,
     revokeNotifications,
     revokeExactAlarms,
+    revokeFullScreenIntent,
   };
 }

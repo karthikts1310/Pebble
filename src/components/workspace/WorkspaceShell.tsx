@@ -3,6 +3,8 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { App as CapacitorApp } from "@capacitor/app";
+import { Capacitor } from "@capacitor/core";
 import {
   AlarmClock,
   CalendarDays,
@@ -39,7 +41,7 @@ import { WorkspaceSwitcher } from "@/components/workspace/WorkspaceSwitcher";
 import { clearUserLocalData } from "@/lib/db/dexie";
 import { signOutSafely } from "@/lib/auth-persistence";
 import { cancelAllNativeAlarms } from "@/lib/native-alarms";
-import { apiUrl, noteHref } from "@/lib/routes";
+import { apiUrl, isCapacitorBuild, noteHref } from "@/lib/routes";
 import { createClient } from "@/lib/supabase/client";
 import { useWorkspaceStore } from "@/store/workspace";
 import { cn, getInitials } from "@/lib/utils";
@@ -78,6 +80,7 @@ function WorkspaceShellContent({
 
   const hydrate = useWorkspaceStore((s) => s.hydrate);
   const syncNow = useWorkspaceStore((s) => s.syncNow);
+  const flushSyncNow = useWorkspaceStore((s) => s.flushSyncNow);
   const resetWorkspace = useWorkspaceStore((s) => s.resetWorkspace);
   const profile = useWorkspaceStore((s) => s.profile);
   const workspaces = useWorkspaceStore((s) => s.workspaces);
@@ -203,7 +206,7 @@ function WorkspaceShellContent({
     }
   }, [workspaceResolved, workspaces, activeWorkspaceId, pathname, switchWorkspace]);
 
-  // Auto-sync once every 1 minute when online, plus immediate sync on reconnect & Ctrl/Cmd+K search
+  // Auto-sync once every 1 minute when online, plus foreground/background lifecycle sync & Ctrl/Cmd+K search
   useEffect(() => {
     const AUTO_SYNC_INTERVAL_MS = 60_000;
     const interval = setInterval(() => {
@@ -212,13 +215,40 @@ function WorkspaceShellContent({
       }
     }, AUTO_SYNC_INTERVAL_MS);
 
-    const onOnline = () => {
+    const isNativeCap = Capacitor.isNativePlatform();
+    if (isCapacitorBuild && isNativeCap) {
+      void createClient().auth.startAutoRefresh().catch(() => undefined);
+    }
+
+    const syncAfterAuthRefresh = () => {
+      if (!navigator.onLine) return;
       void createClient()
         .auth.getSession()
         .catch(() => undefined)
         .finally(() => void syncNow());
     };
+
+    const flushAndPushBeforeSuspend = () => {
+      window.dispatchEvent(new CustomEvent("pebble:flush-editors"));
+      if (navigator.onLine) {
+        void flushSyncNow();
+      }
+    };
+
+    const onOnline = () => {
+      syncAfterAuthRefresh();
+    };
     const onOffline = () => useWorkspaceStore.setState({ syncStatus: "offline" });
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "hidden") {
+        flushAndPushBeforeSuspend();
+      } else if (document.visibilityState === "visible") {
+        syncAfterAuthRefresh();
+      }
+    };
+    const onPageHide = () => {
+      flushAndPushBeforeSuspend();
+    };
     const onSwMessage = (event: MessageEvent) => {
       if (event.data && event.data.type === "pebble-sync-now") {
         void syncNow();
@@ -233,22 +263,47 @@ function WorkspaceShellContent({
         toggleCommandPanel();
       }
     };
+
+    let appStateHandle: { remove: () => Promise<void> } | null = null;
+    if (isNativeCap) {
+      void CapacitorApp.addListener("appStateChange", ({ isActive }) => {
+        if (isActive) {
+          if (isCapacitorBuild) {
+            void createClient().auth.startAutoRefresh().catch(() => undefined);
+          }
+          syncAfterAuthRefresh();
+        } else {
+          flushAndPushBeforeSuspend();
+          if (isCapacitorBuild) {
+            void createClient().auth.stopAutoRefresh().catch(() => undefined);
+          }
+        }
+      }).then((handle) => {
+        appStateHandle = handle;
+      });
+    }
+
     window.addEventListener("online", onOnline);
     window.addEventListener("offline", onOffline);
+    window.addEventListener("pagehide", onPageHide);
     window.addEventListener("keydown", onKeyDown);
+    document.addEventListener("visibilitychange", onVisibilityChange);
     if ("serviceWorker" in navigator) {
       navigator.serviceWorker.addEventListener("message", onSwMessage);
     }
     return () => {
       clearInterval(interval);
+      if (appStateHandle) void appStateHandle.remove();
       window.removeEventListener("online", onOnline);
       window.removeEventListener("offline", onOffline);
+      window.removeEventListener("pagehide", onPageHide);
       window.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
       if ("serviceWorker" in navigator) {
         navigator.serviceWorker.removeEventListener("message", onSwMessage);
       }
     };
-  }, [syncNow, setSearchOpen, toggleCommandPanel]);
+  }, [syncNow, flushSyncNow, setSearchOpen, toggleCommandPanel]);
 
   // Close popovers on outside click
   useEffect(() => {

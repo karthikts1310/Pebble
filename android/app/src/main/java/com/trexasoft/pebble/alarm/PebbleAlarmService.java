@@ -1,5 +1,6 @@
 package com.trexasoft.pebble.alarm;
 
+import android.app.KeyguardManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -19,6 +20,7 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.os.SystemClock;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
@@ -53,6 +55,8 @@ public class PebbleAlarmService extends Service {
 
     private MediaPlayer mediaPlayer;
     private Vibrator vibrator;
+    private PowerManager.WakeLock cpuWakeLock;
+    private PowerManager.WakeLock screenWakeLock;
     private Runnable timeoutRunnable;
     private String activeAlarmId;
     private BroadcastReceiver hardwareReceiver;
@@ -61,6 +65,14 @@ public class PebbleAlarmService extends Service {
 
     public static String getCurrentRingingAlarmId() {
         return currentRingingAlarmId;
+    }
+
+    public static long getRingStartedAtElapsedMs() {
+        return ringStartedAtElapsedMs;
+    }
+
+    public static long getRingDurationMs() {
+        return RING_DURATION_MS;
     }
 
     public static boolean snoozeActiveAlarm(Context context) {
@@ -159,6 +171,8 @@ public class PebbleAlarmService extends Service {
         boolean soundEnabled = PebbleAlarmStore.isSoundEnabled(this);
         boolean vibrationEnabled = PebbleAlarmStore.isVibrationEnabled(this);
 
+        acquireRingingWakeLocks();
+
         if (soundEnabled && !"vibrate".equals(soundPreset)) {
             startSoundLoop(soundPreset);
         }
@@ -168,6 +182,7 @@ public class PebbleAlarmService extends Service {
 
         startHardwareSnoozeWatchers();
         MainActivity.syncAlarmWindowState(true);
+        launchLockScreenUiIfNeeded(alarmId);
 
         timeoutRunnable = () -> {
             stopRingingResources();
@@ -190,6 +205,7 @@ public class PebbleAlarmService extends Service {
                 if (intent == null || currentRingingAlarmId == null) return;
                 String act = intent.getAction();
                 if (Intent.ACTION_SCREEN_OFF.equals(act)) {
+                    if (SystemClock.elapsedRealtime() - ringStartedAtElapsedMs < 1_500L) return;
                     snoozeActiveAlarm(context);
                     return;
                 }
@@ -328,6 +344,94 @@ public class PebbleAlarmService extends Service {
         nm.createNotificationChannel(missed);
     }
 
+    private PendingIntent buildAlarmActivityIntent(String alarmId) {
+        Intent alarmIntent = new Intent(this, PebbleAlarmActivity.class);
+        alarmIntent.setFlags(
+            Intent.FLAG_ACTIVITY_NEW_TASK |
+            Intent.FLAG_ACTIVITY_CLEAR_TOP |
+            Intent.FLAG_ACTIVITY_SINGLE_TOP
+        );
+        alarmIntent.putExtra(PebbleAlarmReceiver.EXTRA_ALARM_ID, alarmId);
+        return PendingIntent.getActivity(
+            this,
+            PebbleAlarmStore.requestCodeForAlarm(alarmId) ^ 404,
+            alarmIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+        );
+    }
+
+    @SuppressWarnings("deprecation")
+    private void acquireRingingWakeLocks() {
+        PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+        if (pm == null) return;
+
+        try {
+            cpuWakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "pebble:alarm_cpu_wakelock");
+            cpuWakeLock.setReferenceCounted(false);
+            cpuWakeLock.acquire(RING_DURATION_MS + 5_000L);
+        } catch (Exception ignored) {
+            cpuWakeLock = null;
+        }
+
+        try {
+            if (!pm.isInteractive()) {
+                screenWakeLock = pm.newWakeLock(
+                    PowerManager.SCREEN_BRIGHT_WAKE_LOCK |
+                    PowerManager.ACQUIRE_CAUSES_WAKEUP |
+                    PowerManager.ON_AFTER_RELEASE,
+                    "pebble:alarm_screen_wakelock"
+                );
+                screenWakeLock.setReferenceCounted(false);
+                screenWakeLock.acquire(RING_DURATION_MS);
+            }
+        } catch (Exception ignored) {
+            screenWakeLock = null;
+        }
+    }
+
+    private void releaseRingingWakeLocks() {
+        if (screenWakeLock != null) {
+            try {
+                if (screenWakeLock.isHeld()) screenWakeLock.release();
+            } catch (Exception ignored) {}
+            screenWakeLock = null;
+        }
+        if (cpuWakeLock != null) {
+            try {
+                if (cpuWakeLock.isHeld()) cpuWakeLock.release();
+            } catch (Exception ignored) {}
+            cpuWakeLock = null;
+        }
+    }
+
+    private void launchLockScreenUiIfNeeded(String alarmId) {
+        PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+        KeyguardManager km = (KeyguardManager) getSystemService(Context.KEYGUARD_SERVICE);
+        boolean screenOff = pm != null && !pm.isInteractive();
+        boolean locked = km != null && km.isKeyguardLocked();
+        if (!screenOff && !locked) return;
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null && !nm.canUseFullScreenIntent()) {
+                return;
+            }
+        }
+
+        try {
+            Intent alarmIntent = new Intent(this, PebbleAlarmActivity.class);
+            alarmIntent.setFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK |
+                Intent.FLAG_ACTIVITY_CLEAR_TOP |
+                Intent.FLAG_ACTIVITY_SINGLE_TOP
+            );
+            alarmIntent.putExtra(PebbleAlarmReceiver.EXTRA_ALARM_ID, alarmId);
+            startActivity(alarmIntent);
+        } catch (Exception ignored) {
+            // Rely on notification fullScreenIntent when direct background start is restricted
+        }
+    }
+
     private PendingIntent buildOpenAppIntent(String alarmId) {
         Intent openIntent = new Intent(this, MainActivity.class);
         openIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
@@ -368,9 +472,25 @@ public class PebbleAlarmService extends Service {
         String baseBody = clockLabel.isEmpty() ? recurrenceLabel : clockLabel + " · " + recurrenceLabel;
         String body = workspaceName.isEmpty() ? baseBody : workspaceName + " · " + baseBody;
 
-        PendingIntent openPi = buildOpenAppIntent(alarmId);
+        PendingIntent alarmUiPi = buildAlarmActivityIntent(alarmId);
         PendingIntent snoozePi = buildActionIntent(PebbleAlarmReceiver.ACTION_SNOOZE, alarmId, snoozeMinutes, 101);
         PendingIntent dismissPi = buildActionIntent(PebbleAlarmReceiver.ACTION_DISMISS, alarmId, snoozeMinutes, 202);
+
+        NotificationCompat.Action snoozeAction = new NotificationCompat.Action.Builder(
+            0,
+            "Snooze " + snoozeMinutes + "m",
+            snoozePi
+        )
+            .setAuthenticationRequired(false)
+            .build();
+
+        NotificationCompat.Action dismissAction = new NotificationCompat.Action.Builder(
+            0,
+            "Dismiss",
+            dismissPi
+        )
+            .setAuthenticationRequired(false)
+            .build();
 
         return new NotificationCompat.Builder(this, CHANNEL_RINGING_ID)
             .setSmallIcon(R.drawable.ic_stat_alarm)
@@ -381,10 +501,10 @@ public class PebbleAlarmService extends Service {
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setOngoing(true)
             .setAutoCancel(false)
-            .setContentIntent(openPi)
-            .setFullScreenIntent(openPi, true)
-            .addAction(0, "Snooze " + snoozeMinutes + "m", snoozePi)
-            .addAction(0, "Dismiss", dismissPi)
+            .setContentIntent(alarmUiPi)
+            .setFullScreenIntent(alarmUiPi, true)
+            .addAction(snoozeAction)
+            .addAction(dismissAction)
             .build();
     }
 
@@ -494,6 +614,8 @@ public class PebbleAlarmService extends Service {
         activeAlarmId = null;
         currentRingingAlarmId = null;
         initialAlarmVolume = -1;
+        releaseRingingWakeLocks();
+        PebbleAlarmActivity.closeIfOpen();
         MainActivity.syncAlarmWindowState(false);
     }
 

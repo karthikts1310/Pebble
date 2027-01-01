@@ -25,13 +25,18 @@ import {
   Pencil,
   Play,
   Search,
-  Send,
   Sparkles,
   Square,
   Trash2,
 } from "lucide-react";
+import { AnimatedCommandIcon } from "@/components/command/AnimatedCommandIcon";
+import {
+  ChatComposer,
+  type VoiceRecordingState,
+} from "@/components/command/ChatComposer";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { useMeetings, meetingHeaders } from "./MeetingProvider";
+import type { CommandOrbState } from "@/lib/ai/types";
 import { formatDuration, type Meeting, type Proposal } from "@/lib/meetings/types";
 import { buildTiptapDocFromLines } from "@/lib/notes";
 import { apiUrl } from "@/lib/routes";
@@ -117,7 +122,7 @@ export function MeetingRecorder({
     error,
     saving,
     select,
-    start,
+    prepare,
     pause,
     resume,
     stop,
@@ -147,13 +152,32 @@ export function MeetingRecorder({
   const appliedDeepLink = useRef<string | null>(null);
   const [jump, setJump] = useState(false);
   const [assistantOpen, setAssistantOpen] = useState(true);
+  const [voiceState, setVoiceState] = useState<VoiceRecordingState>("idle");
 
+  const assistantOrbState: CommandOrbState =
+    voiceState !== "idle" ? "listening" : busy ? "thinking" : "idle";
+  const assistantStatusText =
+    voiceState === "audio"
+      ? "Recording audio..."
+      : voiceState === "speech"
+        ? "Listening..."
+        : busy
+          ? "Preparing response..."
+          : "Ask about this transcript";
+
+  const ready = current?.status === "ready";
   const recording = current?.status === "recording";
   const connecting =
     current?.status === "connecting" || current?.status === "reconnecting";
   const completed = current?.status === "completed";
   const finishing = current?.status === "finishing";
-  const activeMeeting = meetings.find((m) => m.status !== "completed");
+  const activeMeeting = meetings.find(
+    (m) =>
+      m.status === "recording" ||
+      m.status === "connecting" ||
+      m.status === "reconnecting" ||
+      m.status === "finishing"
+  );
 
   useEffect(() => {
     if (!initialMeetingId || appliedDeepLink.current === initialMeetingId) return;
@@ -191,21 +215,36 @@ export function MeetingRecorder({
     setEditingSegment(null);
   }, [current?.id]);
 
-  async function ask(value: string) {
-    if (!current || !value.trim() || busy || !current.segments.length) return;
+  async function ask(opts: {
+    text?: string;
+    audioBase64?: string;
+    audioMimeType?: string;
+  }) {
+    const cleanInstruction = (opts.text || "").trim();
+    if (
+      !current ||
+      (!cleanInstruction && !opts.audioBase64) ||
+      busy ||
+      !current.segments.length
+    ) {
+      return;
+    }
     const meeting = current;
     const originWorkspaceId = workspaceId;
-    const cleanInstruction = value.trim();
+    const userTurnId = crypto.randomUUID();
     const userTurn = {
-      id: crypto.randomUUID(),
+      id: userTurnId,
       role: "user" as const,
-      text: cleanInstruction,
+      text: cleanInstruction || "Voice question",
+      isAudio: Boolean(opts.audioBase64),
     };
     change(meeting.id, (latest) => ({
       ...latest,
       chat: [...latest.chat, userTurn],
     }));
-    setPrompt("");
+    if (!opts.audioBase64) {
+      setPrompt("");
+    }
     setBusy(true);
     followChat.current = true;
     setNotice("");
@@ -217,6 +256,8 @@ export function MeetingRecorder({
           title: meeting.title,
           transcript: fullText(meeting),
           instruction: cleanInstruction,
+          audioBase64: opts.audioBase64,
+          audioMimeType: opts.audioMimeType,
           history: meeting.chat
             .slice(-12)
             .map(({ role, text }) => ({ role, text: text.slice(0, 12000) })),
@@ -225,15 +266,27 @@ export function MeetingRecorder({
         }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Could not reach Pebble AI.");
+      if (!res.ok) {
+        throw new Error(
+          data.error || "Could not complete request. Please try again."
+        );
+      }
       if (originWorkspaceId !== useWorkspaceStore.getState().activeWorkspaceId) {
         return;
       }
+      const resolvedTranscript =
+        typeof data.spokenTranscript === "string" && data.spokenTranscript.trim()
+          ? data.spokenTranscript.trim()
+          : undefined;
       // Read the latest record because transcription can continue during the request.
       change(meeting.id, (latest) => ({
         ...latest,
         chat: [
-          ...latest.chat,
+          ...latest.chat.map((turn) =>
+            turn.id === userTurnId && opts.audioBase64 && resolvedTranscript
+              ? { ...turn, text: resolvedTranscript }
+              : turn
+          ),
           {
             id: crypto.randomUUID(),
             role: "assistant",
@@ -245,7 +298,9 @@ export function MeetingRecorder({
     } catch (e) {
       if (originWorkspaceId === useWorkspaceStore.getState().activeWorkspaceId) {
         setNotice(
-          e instanceof Error ? e.message : "Could not reach Pebble AI."
+          e instanceof Error
+            ? e.message
+            : "Could not complete request. Please try again."
         );
       }
     } finally {
@@ -305,11 +360,11 @@ export function MeetingRecorder({
         chat: latest.chat.map((r) =>
           r.id === replyId
             ? {
-                ...r,
-                proposals: r.proposals?.map((item, i) =>
-                  i === index ? { ...item, saved: true } : item
-                ),
-              }
+              ...r,
+              proposals: r.proposals?.map((item, i) =>
+                i === index ? { ...item, saved: true } : item
+              ),
+            }
             : r
         ),
       }));
@@ -359,7 +414,7 @@ export function MeetingRecorder({
         <>
           <div className="mr-page-heading">
             <div>
-              <h1>Meeting Recorder</h1>
+              {/* <h1>Meeting Recorder</h1> */}
             </div>
           </div>
 
@@ -370,13 +425,14 @@ export function MeetingRecorder({
               </div>
               <h2>Ready when your meeting is</h2>
               <p>
-                Record live with a running transcript. Pause anytime, then ask
-                Pebble AI to help organize the discussion.
+                Record live with a running transcript. Pause anytime to
+                summarize, ask questions, or turn the discussion into notes and
+                tasks.
               </p>
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
-                  void start(
+                  prepare(
                     title ||
                       "Meeting · " +
                         new Date().toLocaleString([], {
@@ -386,6 +442,7 @@ export function MeetingRecorder({
                           minute: "2-digit",
                         })
                   );
+                  setTitle("");
                 }}
               >
                 <label htmlFor="mr-title">Meeting title</label>
@@ -397,8 +454,14 @@ export function MeetingRecorder({
                     maxLength={200}
                     placeholder="e.g. Weekly project sync"
                   />
-                  <button className="mr-primary" disabled={!workspaceId}>
-                    <Mic size={17} /> Start recording
+                  <button
+                    type="submit"
+                    className="mr-primary mr-start-arrow"
+                    disabled={!workspaceId}
+                    aria-label="Continue to meeting"
+                    title="Continue to meeting"
+                  >
+                    <ArrowRight size={19} />
                   </button>
                 </div>
               </form>
@@ -458,7 +521,9 @@ export function MeetingRecorder({
                         ? "Completed"
                         : m.status === "recording"
                           ? "Recording"
-                          : "Paused"}
+                          : m.status === "ready"
+                            ? "Ready"
+                            : "Paused"}
                     </span>
                     <ChevronRight size={17} />
                   </button>
@@ -530,68 +595,79 @@ export function MeetingRecorder({
               </div>
 
               <div className="mr-controls">
-              <span
-                className={"mr-status " + (recording ? "is-recording" : "")}
-              >
-                <i />
-                {recording
-                  ? "Recording"
-                  : completed
-                    ? "Completed"
-                    : finishing
-                      ? "Finishing"
-                      : connecting
-                        ? "Connecting"
-                        : "Paused"}
-              </span>
-              <span className="mr-timer">
-                <Clock3 size={15} />
-                {formatDuration(
-                  current.id === activeMeeting?.id ? elapsed : current.durationMs
-                )}
-              </span>
-              {!completed && !finishing && (
-                <>
-                  {recording || connecting ? (
-                    <button className="mr-secondary" onClick={pause}>
-                      <Pause size={16} /> Pause
-                    </button>
-                  ) : (
+                <span
+                  className={"mr-status " + (recording ? "is-recording" : "")}
+                >
+                  <i />
+                  {recording
+                    ? "Recording"
+                    : completed
+                      ? "Completed"
+                      : finishing
+                        ? "Finishing"
+                        : connecting
+                          ? "Connecting"
+                          : ready
+                            ? "Ready"
+                            : "Paused"}
+                </span>
+                <span className="mr-timer">
+                  <Clock3 size={15} />
+                  {formatDuration(
+                    current.id === activeMeeting?.id ? elapsed : current.durationMs
+                  )}
+                </span>
+                {!completed && !finishing && (
+                  ready ? (
                     <button
                       className="mr-primary"
                       onClick={() => void resume(current.id)}
                     >
-                      <Play size={16} /> Resume
+                      <Mic size={16} /> Start meeting
                     </button>
-                  )}
+                  ) : (
+                    <>
+                      {recording || connecting ? (
+                        <button className="mr-secondary" onClick={pause}>
+                          <Pause size={16} /> Pause
+                        </button>
+                      ) : (
+                        <button
+                          className="mr-primary"
+                          onClick={() => void resume(current.id)}
+                        >
+                          <Play size={16} /> Resume
+                        </button>
+                      )}
+                      <button
+                        className="mr-stop"
+                        onClick={() => stop(current.id)}
+                      >
+                        <Square size={14} /> Stop
+                      </button>
+                    </>
+                  )
+                )}
+                {completed && (
                   <button
-                    className="mr-stop"
-                    onClick={() => stop(current.id)}
+                    className="mr-secondary"
+                    onClick={() => exportMeeting(current)}
                   >
-                    <Square size={14} /> Stop
+                    <FileDown size={16} /> Export TXT
                   </button>
-                </>
-              )}
-              {completed && (
-                <button
-                  className="mr-secondary"
-                  onClick={() => exportMeeting(current)}
-                >
-                  <FileDown size={16} /> Export TXT
-                </button>
-              )}
-              {!recording && !connecting && !finishing && (
-                <button
-                  className="mr-icon-btn"
-                  title="Delete meeting"
-                  aria-label="Delete meeting"
-                  onClick={() => setDeleteTarget(current)}
-                >
-                  <Trash2 size={16} />
-                </button>
-              )}
+                )}
+                {!recording && !connecting && !finishing && (
+                  <button
+                    className="mr-icon-btn"
+                    title="Delete meeting"
+                    aria-label="Delete meeting"
+                    onClick={() => setDeleteTarget(current)}
+                  >
+                    <Trash2 size={16} />
+                  </button>
+                )}
+              </div>
             </div>
-          </div>
           </div>
 
           {(error || notice) && (
@@ -612,7 +688,9 @@ export function MeetingRecorder({
                     <p>
                       {completed
                         ? "Complete meeting transcript"
-                        : "Live speech to text"}
+                        : ready
+                          ? "Ready to record"
+                          : "Live speech to text"}
                     </p>
                   </div>
                 </div>
@@ -622,8 +700,8 @@ export function MeetingRecorder({
                     className="mr-icon-btn mr-panel-toggle"
                     aria-expanded={false}
                     aria-controls="meeting-ai-panel"
-                    aria-label="Open Pebble AI"
-                    title="Open Pebble AI"
+                    aria-label="Open meeting assistant"
+                    title="Open meeting assistant"
                     onClick={() => setAssistantOpen(true)}
                   >
                     <PanelRightOpen size={17} />
@@ -662,7 +740,9 @@ export function MeetingRecorder({
                     <span>
                       {search
                         ? "Try a different search."
-                        : "As people speak, finalized text will be added below."}
+                        : ready
+                          ? "Click Start meeting above to begin live transcription."
+                          : "As people speak, finalized text will be added below."}
                     </span>
                   </div>
                 )}
@@ -757,12 +837,16 @@ export function MeetingRecorder({
             {assistantOpen && <section id="meeting-ai-panel" ref={assistantPanel} className="mr-panel mr-assistant">
               <div className="mr-panel-head">
                 <div className="mr-panel-label">
-                  <span className="mr-ai-icon">
-                    <Sparkles size={19} />
+                  <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] bg-selected">
+                    <AnimatedCommandIcon
+                      state={assistantOrbState}
+                      size={20}
+                      variant="surface"
+                    />
                   </span>
                   <div>
-                    <h2>Pebble AI</h2>
-                    <p>Meeting assistant</p>
+                    <h2>Meeting assistant</h2>
+                    <p>{assistantStatusText}</p>
                   </div>
                 </div>
                 <button
@@ -770,17 +854,24 @@ export function MeetingRecorder({
                   className="mr-icon-btn mr-panel-toggle"
                   aria-expanded={true}
                   aria-controls="meeting-ai-panel"
-                  aria-label="Collapse Pebble AI"
-                  title="Collapse Pebble AI"
+                  aria-label="Collapse meeting assistant"
+                  title="Collapse meeting assistant"
                   onClick={() => setAssistantOpen(false)}
                 >
                   <PanelRightClose size={17} />
                 </button>
               </div>
 
-              <div className="mr-chat-body">
+              <div className="mr-chat-body space-y-3.5">
                 {current.chat.length === 0 && (
-                  <>
+                  <div className="mr-chat-empty">
+                    <div className="mb-3 inline-flex h-12 w-12 items-center justify-center rounded-[16px] bg-selected shadow-soft">
+                      <AnimatedCommandIcon
+                        state={assistantOrbState}
+                        size={28}
+                        variant="surface"
+                      />
+                    </div>
                     <h3>What would you like to do?</h3>
                     <p>
                       Ask about this meeting or turn the transcript into notes
@@ -791,7 +882,7 @@ export function MeetingRecorder({
                         <button
                           key={label}
                           disabled={!current.segments.length || busy}
-                          onClick={() => void ask(p)}
+                          onClick={() => void ask({ text: p })}
                         >
                           <Icon size={16} />
                           <span>{label}</span>
@@ -804,94 +895,129 @@ export function MeetingRecorder({
                         Actions become available when a passage is saved.
                       </small>
                     )}
-                  </>
+                  </div>
                 )}
 
-                {current.chat.map((r) => (
-                  <div
-                    key={r.id}
-                    className={
-                      "mr-message " + (r.role === "user" ? "from-user" : "")
-                    }
-                  >
-                    <strong>{r.role === "user" ? "You" : "Pebble AI"}</strong>
-                    <p>{r.text}</p>
-                    {r.proposals?.map((p, i) => (
-                      <div className="mr-proposal" key={i}>
-                        <div>
-                          {p.type === "note" ? (
-                            <FileText size={16} />
-                          ) : p.type === "todo" ? (
-                            <ListChecks size={16} />
-                          ) : (
-                            <CalendarDays size={16} />
+                {current.chat.map((r) =>
+                  r.role === "user" ? (
+                    <div key={r.id} className="flex justify-end">
+                      <div className="max-w-[88%] rounded-[15px] rounded-br-[5px] bg-brand-gradient px-3.5 py-2 text-[13.5px] font-medium text-white shadow-soft">
+                        <div className="flex items-start gap-1.5">
+                          {r.isAudio && (
+                            <Mic
+                              aria-label="Voice input"
+                              className="mt-0.5 h-3.5 w-3.5 shrink-0 opacity-85"
+                            />
                           )}
-                          <strong>{p.title}</strong>
+                          <p className="whitespace-pre-wrap break-words">
+                            {r.text}
+                          </p>
                         </div>
-                        {p.body && <p>{p.body}</p>}
-                        {p.startAt && (
-                          <small>{new Date(p.startAt).toLocaleString()}</small>
-                        )}
-                        {!p.startAt && p.dueDateYmd && (
-                          <small>
-                            Due {p.dueDateYmd}
-                            {p.dueTimeHm ? ` at ${p.dueTimeHm}` : ""}
-                          </small>
-                        )}
-                        <button
-                          className="mr-secondary"
-                          disabled={p.saved || !workspaceId}
-                          onClick={() => saveProposal(r.id, i, p)}
-                        >
-                          {p.saved ? (
-                            <>
-                              <Check size={14} /> Saved
-                            </>
-                          ) : (
-                            "Confirm " +
-                            (p.type === "todo" ? "To-Do" : p.type)
-                          )}
-                        </button>
                       </div>
-                    ))}
-                  </div>
-                ))}
+                    </div>
+                  ) : (
+                    <div key={r.id} className="flex items-start gap-2">
+                      <div className="mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[8px] bg-selected">
+                        <AnimatedCommandIcon
+                          state="idle"
+                          size={16}
+                          variant="surface"
+                        />
+                      </div>
+                      <div className="min-w-0 flex-1 space-y-2 max-w-[92%]">
+                        <div className="rounded-[15px] rounded-tl-[5px] border border-hairline bg-canvas px-3.5 py-2 text-[13.5px] leading-relaxed text-ink">
+                          <p className="whitespace-pre-wrap break-words">
+                            {r.text}
+                          </p>
+                        </div>
+                        {r.proposals?.map((p, i) => (
+                          <div className="mr-proposal" key={i}>
+                            <div>
+                              {p.type === "note" ? (
+                                <FileText size={16} />
+                              ) : p.type === "todo" ? (
+                                <ListChecks size={16} />
+                              ) : (
+                                <CalendarDays size={16} />
+                              )}
+                              <strong>{p.title}</strong>
+                            </div>
+                            {p.body && <p>{p.body}</p>}
+                            {p.startAt && (
+                              <small>
+                                {new Date(p.startAt).toLocaleString()}
+                              </small>
+                            )}
+                            {!p.startAt && p.dueDateYmd && (
+                              <small>
+                                Due {p.dueDateYmd}
+                                {p.dueTimeHm ? ` at ${p.dueTimeHm}` : ""}
+                              </small>
+                            )}
+                            <button
+                              className="mr-secondary"
+                              disabled={p.saved || !workspaceId}
+                              onClick={() => saveProposal(r.id, i, p)}
+                            >
+                              {p.saved ? (
+                                <>
+                                  <Check size={14} /> Saved
+                                </>
+                              ) : (
+                                "Confirm " +
+                                (p.type === "todo" ? "To-Do" : p.type)
+                              )}
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )
+                )}
                 {busy && (
-                  <p className="mr-interim" role="status">
-                    Pebble AI is preparing a response…
-                  </p>
+                  <div className="flex items-start gap-2" role="status">
+                    <div className="mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[8px] bg-selected">
+                      <AnimatedCommandIcon
+                        state="thinking"
+                        size={16}
+                        variant="surface"
+                      />
+                    </div>
+                    <div className="rounded-[15px] rounded-tl-[5px] border border-hairline bg-canvas px-3.5 py-2 text-[13px] text-ink-secondary flex items-center gap-2">
+                      <span className="inline-flex gap-1" aria-hidden="true">
+                        <span className="h-1.5 w-1.5 rounded-full bg-brand animate-bounce [animation-delay:-0.2s]" />
+                        <span className="h-1.5 w-1.5 rounded-full bg-brand animate-bounce [animation-delay:-0.1s]" />
+                        <span className="h-1.5 w-1.5 rounded-full bg-brand animate-bounce" />
+                      </span>
+                      <span>Preparing response...</span>
+                    </div>
+                  </div>
                 )}
                 <div ref={chatEnd} />
               </div>
 
-              <form
-                className="mr-composer"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  void ask(prompt);
-                }}
-              >
-                <textarea
-                  aria-label="Ask Pebble AI"
-                  value={prompt}
-                  onChange={(e) => setPrompt(e.target.value)}
-                  maxLength={4000}
-                  placeholder="Ask about this meeting…"
-                  rows={2}
-                />
-                <div>
-                  <span>Uses this transcript</span>
-                  <button
-                    className="mr-primary"
-                    aria-label="Send instruction"
-                    disabled={
-                      !prompt.trim() || !current.segments.length || busy
-                    }
-                  >
-                    <Send size={16} />
-                  </button>
-                </div>
-              </form>
+              <ChatComposer
+                value={prompt}
+                onChange={setPrompt}
+                onSubmitText={(text) => void ask({ text })}
+                onSubmitAudio={(audioBase64, audioMimeType) =>
+                  void ask({ audioBase64, audioMimeType })
+                }
+                onVoiceStateChange={setVoiceState}
+                disabled={busy}
+                canSubmit={current.segments.length > 0}
+                micDisabled={!current.segments.length}
+                micTitle={
+                  current.segments.length
+                    ? "Speak a question"
+                    : "Available once a transcript passage is saved"
+                }
+                placeholder="Ask about this meeting..."
+                hintText="Uses this transcript"
+                maxHeight={168}
+                maxLength={4000}
+                textareaAriaLabel="Ask about this meeting"
+              />
             </section>}
           </div>
         </>
@@ -902,7 +1028,7 @@ export function MeetingRecorder({
         title="Delete meeting recording?"
         description={
           deleteTarget
-            ? `Delete "${deleteTarget.title}"? This removes the transcript and meeting AI chat from your workspace.`
+            ? `Delete "${deleteTarget.title}"? This removes the transcript and assistant chat from your workspace.`
             : ""
         }
         confirmLabel="Delete"

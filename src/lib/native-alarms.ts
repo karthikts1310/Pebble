@@ -41,6 +41,7 @@ export interface NativePendingAction {
 export interface NativeAlarmPermissions {
   notifications: "granted" | "denied" | "prompt";
   exactAlarm: boolean;
+  fullScreenIntent: boolean;
 }
 
 interface PebbleAlarmPlugin {
@@ -48,6 +49,8 @@ interface PebbleAlarmPlugin {
   requestAlarmPermissions(): Promise<NativeAlarmPermissions>;
   openNotificationSettings(): Promise<void>;
   openExactAlarmSettings(): Promise<void>;
+  openFullScreenIntentSettings(): Promise<void>;
+  getActiveRingingAlarmId(): Promise<{ alarmId: string | null }>;
   openBatteryOptimizationSettings(): Promise<void>;
   setAudioPrefs(options: {
     soundEnabled: boolean;
@@ -255,6 +258,25 @@ export async function openNativeExactAlarmSettings(): Promise<void> {
     await PebbleAlarm.openExactAlarmSettings();
   } catch {
     // ignore
+  }
+}
+
+export async function openNativeFullScreenIntentSettings(): Promise<void> {
+  if (!isNativeAndroid()) return;
+  try {
+    await PebbleAlarm.openFullScreenIntentSettings();
+  } catch {
+    // ignore
+  }
+}
+
+export async function getActiveNativeRingingAlarmId(): Promise<string | null> {
+  if (!isNativeAndroid()) return null;
+  try {
+    const res = await PebbleAlarm.getActiveRingingAlarmId();
+    return res?.alarmId || null;
+  } catch {
+    return null;
   }
 }
 

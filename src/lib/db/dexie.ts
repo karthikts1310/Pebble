@@ -102,6 +102,22 @@ class PebbleDatabase extends Dexie {
 }
 
 let dbInstance: PebbleDatabase | null = null;
+const pendingLocalWrites = new Set<Promise<unknown>>();
+
+export function trackLocalWrite<T>(promise: Promise<T>): Promise<T> {
+  pendingLocalWrites.add(promise);
+  void promise.finally(() => {
+    pendingLocalWrites.delete(promise);
+  });
+  return promise;
+}
+
+export async function flushLocalWrites(): Promise<void> {
+  while (pendingLocalWrites.size > 0) {
+    const batch = Array.from(pendingLocalWrites);
+    await Promise.allSettled(batch);
+  }
+}
 
 export function getLocalDb(): PebbleDatabase {
   if (!dbInstance) {
@@ -119,15 +135,17 @@ export async function enqueueUpsert(
 ) {
   if (typeof window === "undefined") return;
   const db = getLocalDb();
-  await db.sync_queue.put({
-    id: `${table}:${recordId}`,
-    user_id: userId,
-    table,
-    record_id: recordId,
-    payload,
-    updated_at: updatedAt,
-    attempts: 0,
-  });
+  await trackLocalWrite(
+    db.sync_queue.put({
+      id: `${table}:${recordId}`,
+      user_id: userId,
+      table,
+      record_id: recordId,
+      payload,
+      updated_at: updatedAt,
+      attempts: 0,
+    })
+  );
 }
 
 export async function deleteWorkspaceLocalRecords(userId: string, workspaceId: string) {

@@ -1,5 +1,5 @@
 import { createClient } from "@/lib/supabase/client";
-import { getLocalDb, type SyncTableName } from "@/lib/db/dexie";
+import { flushLocalWrites, getLocalDb, type SyncTableName } from "@/lib/db/dexie";
 import type {
   Alarm,
   CalendarEvent,
@@ -78,8 +78,75 @@ async function resolveDefaultRemoteWorkspaceId(
   return null;
 }
 
+function isNetworkAuthError(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const err = error as { name?: string; status?: number; message?: string };
+  if (err.name === "AuthRetryableFetchError") return true;
+  if (err.status === 0 || (typeof err.status === "number" && err.status >= 500)) return true;
+  const msg = (err.message ?? "").toLowerCase();
+  return (
+    msg.includes("fetch") ||
+    msg.includes("network") ||
+    msg.includes("offline") ||
+    msg.includes("timed out")
+  );
+}
+
+async function ensureSyncSession(
+  userId: string,
+  supabase: ReturnType<typeof createClient>
+): Promise<{ ok: true } | { ok: false; offline?: boolean; error: string }> {
+  try {
+    const { data, error } = await supabase.auth.getSession();
+    let session = data.session;
+
+    const expiresAtMs = session?.expires_at ? session.expires_at * 1000 : 0;
+    const needsRefresh =
+      !session || (expiresAtMs > 0 && expiresAtMs - Date.now() < 30_000);
+
+    if (needsRefresh) {
+      const { data: refreshed, error: refreshErr } =
+        await supabase.auth.refreshSession();
+      if (refreshed.session) {
+        session = refreshed.session;
+      } else if (
+        (refreshErr && isNetworkAuthError(refreshErr)) ||
+        (!session && error && isNetworkAuthError(error))
+      ) {
+        return {
+          ok: false,
+          offline: true,
+          error: "Unable to reach cloud right now. Changes are saved locally.",
+        };
+      }
+    }
+
+    if (!session || session.user.id !== userId) {
+      return {
+        ok: false,
+        error: "Session expired — sign in again to sync with cloud.",
+      };
+    }
+
+    return { ok: true };
+  } catch (err) {
+    if (isNetworkAuthError(err)) {
+      return {
+        ok: false,
+        offline: true,
+        error: "Unable to reach cloud right now. Changes are saved locally.",
+      };
+    }
+    return {
+      ok: false,
+      error: "Session expired — sign in again to sync with cloud.",
+    };
+  }
+}
+
 async function executeSync(userId: string): Promise<SyncResult> {
   const db = getLocalDb();
+  await flushLocalWrites();
 
   if (typeof navigator !== "undefined" && !navigator.onLine) {
     const pendingCount = await db.sync_queue.where("user_id").equals(userId).count();
@@ -92,6 +159,21 @@ async function executeSync(userId: string): Promise<SyncResult> {
   }
 
   const supabase = createClient();
+  const sessionCheck = await ensureSyncSession(userId, supabase);
+  if (!sessionCheck.ok) {
+    const pendingCount = await db.sync_queue.where("user_id").equals(userId).count();
+    const meta = await db.meta.get(`last_synced_at:${userId}`);
+    const isOffline =
+      Boolean(sessionCheck.offline) &&
+      typeof navigator !== "undefined" &&
+      !navigator.onLine;
+    return {
+      status: isOffline ? "offline" : "error",
+      lastSyncedAt: meta?.value ?? null,
+      pendingCount,
+      error: sessionCheck.error,
+    };
+  }
 
   try {
     // 1. Flush queued outbound upserts in FK-safe order using snapshot comparison.
@@ -307,7 +389,9 @@ async function executeSync(userId: string): Promise<SyncResult> {
     }
 
     // Only advance `last_synced_at` when no newer edits remain queued
-    const pendingCount = remainingQueue.length;
+    await flushLocalWrites();
+    const latestRemaining = await db.sync_queue.where("user_id").equals(userId).toArray();
+    const pendingCount = latestRemaining.length;
     if (pendingCount === 0) {
       await db.meta.put({ key: metaKey, value: syncTimestamp });
     }

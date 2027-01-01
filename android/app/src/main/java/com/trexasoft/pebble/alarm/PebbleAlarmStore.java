@@ -6,6 +6,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.Build;
+import com.trexasoft.pebble.MainActivity;
 import com.trexasoft.pebble.R;
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -122,7 +123,16 @@ public final class PebbleAlarmStore {
             PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
         );
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || am.canScheduleExactAlarms()) {
-            am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pi);
+            Intent showIntent = new Intent(context, MainActivity.class);
+            showIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            showIntent.putExtra(PebbleAlarmReceiver.EXTRA_ALARM_ID, alarmId);
+            PendingIntent showPi = PendingIntent.getActivity(
+                context,
+                requestCodeForAlarm(alarmId) ^ 303,
+                showIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+            );
+            am.setAlarmClock(new AlarmManager.AlarmClockInfo(triggerAtMs, showPi), pi);
         } else {
             am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pi);
         }

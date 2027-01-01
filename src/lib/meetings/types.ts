@@ -28,6 +28,7 @@ export type MeetingReply = {
   id: string;
   role: "user" | "assistant";
   text: string;
+  isAudio?: boolean;
   proposals?: Proposal[];
 };
 
@@ -71,13 +72,15 @@ export function rowToMeeting(
   const status: MeetingStatus =
     rawStatus === "completed"
       ? "completed"
-      : preserveLiveStatus &&
-          (rawStatus === "recording" ||
-            rawStatus === "connecting" ||
-            rawStatus === "reconnecting" ||
-            rawStatus === "finishing")
-        ? rawStatus
-        : "paused";
+      : rawStatus === "ready"
+        ? "ready"
+        : preserveLiveStatus &&
+            (rawStatus === "recording" ||
+              rawStatus === "connecting" ||
+              rawStatus === "reconnecting" ||
+              rawStatus === "finishing")
+          ? rawStatus
+          : "paused";
 
   return {
     id: row.id,

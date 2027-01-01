@@ -289,6 +289,9 @@ export function NoteRichEditor({
   const blockMenuRef = useRef<HTMLDivElement | null>(null);
   const moreMenuRef = useRef<HTMLDivElement | null>(null);
   const slashRef = useRef<SlashState>(CLOSED_SLASH);
+  const slashMenuRef = useRef<HTMLDivElement | null>(null);
+  const slashItemRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const slashShouldScrollRef = useRef(false);
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingPayloadRef = useRef<{ json: NonNullable<Json>; text: string } | null>(null);
   const onSaveRef = useRef(onSave);
@@ -361,6 +364,50 @@ export function NoteRichEditor({
     filteredRef.current = filteredCommands;
   }, [filteredCommands]);
 
+  useEffect(() => {
+    if (!slash.open || !slashShouldScrollRef.current) return;
+    slashShouldScrollRef.current = false;
+
+    const container = slashMenuRef.current;
+    if (!container || filteredCommands.length === 0) return;
+
+    const clampedIndex = Math.min(slash.selectedIndex, filteredCommands.length - 1);
+    const item = slashItemRefs.current[clampedIndex];
+    if (!item) return;
+
+    if (clampedIndex === 0) {
+      container.scrollTop = 0;
+      return;
+    }
+
+    const padding = 6;
+    const itemTop = item.offsetTop;
+    const itemBottom = itemTop + item.offsetHeight;
+    const viewTop = container.scrollTop;
+    const viewBottom = viewTop + container.clientHeight;
+
+    if (itemTop - padding < viewTop) {
+      container.scrollTop = Math.max(0, itemTop - padding);
+    } else if (itemBottom + padding > viewBottom) {
+      container.scrollTop = itemBottom + padding - container.clientHeight;
+    }
+  }, [slash.open, slash.selectedIndex, slash.query, filteredCommands.length]);
+
+  const syncSlashFromEditor = (ed: Editor) => {
+    const ctx = getSlashContext(ed);
+    if (ctx) {
+      if (!slashRef.current.open || slashRef.current.query !== ctx.query) {
+        slashShouldScrollRef.current = true;
+      }
+      setSlash((prev) => ({
+        ...ctx,
+        selectedIndex: prev.query === ctx.query ? prev.selectedIndex : 0,
+      }));
+    } else if (slashRef.current.open) {
+      setSlash(CLOSED_SLASH);
+    }
+  };
+
   const flushSave = () => {
     if (saveTimerRef.current) {
       clearTimeout(saveTimerRef.current);
@@ -415,19 +462,30 @@ export function NoteRichEditor({
         if (!cur.open) return false;
         const list = filteredRef.current;
 
+        if (list.length === 0) {
+          if (event.key === "Escape") {
+            event.preventDefault();
+            setSlash(CLOSED_SLASH);
+            return true;
+          }
+          return false;
+        }
+
         if (event.key === "ArrowDown") {
           event.preventDefault();
+          slashShouldScrollRef.current = true;
           setSlash((prev) => ({
             ...prev,
-            selectedIndex: list.length ? (prev.selectedIndex + 1) % list.length : 0,
+            selectedIndex: (prev.selectedIndex + 1) % list.length,
           }));
           return true;
         }
         if (event.key === "ArrowUp") {
           event.preventDefault();
+          slashShouldScrollRef.current = true;
           setSlash((prev) => ({
             ...prev,
-            selectedIndex: list.length ? (prev.selectedIndex - 1 + list.length) % list.length : 0,
+            selectedIndex: (prev.selectedIndex - 1 + list.length) % list.length,
           }));
           return true;
         }
@@ -436,7 +494,7 @@ export function NoteRichEditor({
           setSlash(CLOSED_SLASH);
           return true;
         }
-        if (event.key === "Enter" && list.length > 0) {
+        if (event.key === "Enter") {
           event.preventDefault();
           const chosen = list[Math.min(cur.selectedIndex, list.length - 1)];
           const activeEd = editorRef.current;
@@ -454,15 +512,7 @@ export function NoteRichEditor({
       forceToolbarTick((n) => n + 1);
     },
     onSelectionUpdate: ({ editor: ed }) => {
-      const ctx = getSlashContext(ed);
-      if (ctx) {
-        setSlash((prev) => ({
-          ...ctx,
-          selectedIndex: prev.query === ctx.query ? prev.selectedIndex : 0,
-        }));
-      } else if (slashRef.current.open) {
-        setSlash(CLOSED_SLASH);
-      }
+      syncSlashFromEditor(ed);
     },
     onUpdate: ({ editor: ed }) => {
       const nextStates = collectTaskStates(ed);
@@ -506,15 +556,7 @@ export function NoteRichEditor({
         flushSave();
       }, 220);
 
-      const ctx = getSlashContext(ed);
-      if (ctx) {
-        setSlash((prev) => ({
-          ...ctx,
-          selectedIndex: prev.query === ctx.query ? prev.selectedIndex : 0,
-        }));
-      } else if (slashRef.current.open) {
-        setSlash(CLOSED_SLASH);
-      }
+      syncSlashFromEditor(ed);
     },
   });
 
@@ -933,6 +975,7 @@ export function NoteRichEditor({
       {/* `/` Slash Command Popover */}
       {slash.open && filteredCommands.length > 0 && (
         <div
+          ref={slashMenuRef}
           className="fixed z-50 w-[264px] max-h-[268px] overflow-y-auto rounded-[14px] border border-hairline bg-surface p-1.5 shadow-pebble"
           style={{ top: slash.top, left: slash.left }}
           role="listbox"
@@ -947,6 +990,9 @@ export function NoteRichEditor({
             return (
               <button
                 key={cmd.id}
+                ref={(el) => {
+                  slashItemRefs.current[idx] = el;
+                }}
                 type="button"
                 role="option"
                 aria-selected={selected}
@@ -954,7 +1000,10 @@ export function NoteRichEditor({
                   e.preventDefault();
                   runSlashItem(cmd);
                 }}
-                onMouseEnter={() => setSlash((p) => ({ ...p, selectedIndex: idx }))}
+                onMouseMove={() => {
+                  slashShouldScrollRef.current = false;
+                  setSlash((p) => (p.selectedIndex === idx ? p : { ...p, selectedIndex: idx }));
+                }}
                 className={cn(
                   "flex w-full items-center gap-2.5 rounded-[9px] px-2.5 py-2 text-left transition-colors cursor-pointer",
                   selected ? "bg-selected" : "hover:bg-subtle"

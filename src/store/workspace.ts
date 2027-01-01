@@ -12,6 +12,7 @@ import {
   deleteWorkspaceLocalRecords,
   enqueueUpsert,
   getLocalDb,
+  trackLocalWrite,
 } from "@/lib/db/dexie";
 import { syncTaskItemsInTiptapJson } from "@/lib/notes";
 import { closeAlarmNotification, closeTaskNotification } from "@/lib/push";
@@ -200,8 +201,8 @@ interface WorkspaceState {
     }
   ) => void;
   toggleAlarm: (id: string) => void;
-  snoozeAlarm: (id: string, minutes?: number) => void;
-  dismissAlarm: (id: string) => void;
+  snoozeAlarm: (id: string, minutes?: number, baseAtMs?: number) => void;
+  dismissAlarm: (id: string, baseAtMs?: number) => void;
   missAlarm: (id: string) => "retried" | "settled" | null;
   deleteAlarm: (id: string) => Alarm | null;
   restoreAlarm: (alarm: Alarm) => void;
@@ -215,8 +216,9 @@ interface WorkspaceState {
 
 let syncTimer: ReturnType<typeof setTimeout> | null = null;
 
-function scheduleSync(_get: () => WorkspaceState) {
-  void _get;
+function scheduleSync(get: () => WorkspaceState) {
+  if (typeof navigator !== "undefined" && !navigator.onLine) return;
+  scheduleFollowUpSync(get, 1500);
 }
 
 function scheduleFollowUpSync(get: () => WorkspaceState, delayMs = 800) {
@@ -1242,19 +1244,22 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     if (!existing) {
       // Fallback for unmount flushes triggered right after a workspace switch
       const db = getLocalDb();
-      void db.note_pages.get(pageId).then((dbPage) => {
-        if (!dbPage || dbPage.user_id !== userId) return;
-        const now = new Date().toISOString();
-        const updated: NotePage = { ...dbPage, ...patch, updated_at: now };
-        void db.note_pages.put(updated);
-        void enqueueUpsert(
-          userId,
-          "note_pages",
-          pageId,
-          updated as unknown as Record<string, unknown>,
-          now
-        );
-      });
+      void trackLocalWrite(
+        db.note_pages.get(pageId).then((dbPage) => {
+          if (!dbPage || dbPage.user_id !== userId) return;
+          const now = new Date().toISOString();
+          const updated: NotePage = { ...dbPage, ...patch, updated_at: now };
+          void db.note_pages.put(updated);
+          void enqueueUpsert(
+            userId,
+            "note_pages",
+            pageId,
+            updated as unknown as Record<string, unknown>,
+            now
+          );
+          scheduleSync(get);
+        })
+      );
       return;
     }
     const now = new Date().toISOString();
@@ -2117,14 +2122,15 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     });
   },
 
-  snoozeAlarm: (id, minutes) => {
+  snoozeAlarm: (id, minutes, baseAtMs) => {
     const existing =
       get().alarms.find((a) => a.id === id) ??
       get().allAlarms.find((a) => a.id === id);
     if (!existing || !existing.is_active) return;
     const snoozeMins = Math.max(1, Math.min(120, minutes ?? existing.snooze_minutes ?? 10));
-    const now = new Date().toISOString();
-    const snoozeIso = new Date(Date.now() + snoozeMins * 60_000).toISOString();
+    const anchorMs = baseAtMs ?? Date.now();
+    const now = new Date(anchorMs).toISOString();
+    const snoozeIso = new Date(anchorMs + snoozeMins * 60_000).toISOString();
     void closeAlarmNotification(id);
     get().updateAlarm(id, {
       is_active: true,
@@ -2134,12 +2140,12 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     });
   },
 
-  dismissAlarm: (id) => {
+  dismissAlarm: (id, baseAtMs) => {
     const existing =
       get().alarms.find((a) => a.id === id) ??
       get().allAlarms.find((a) => a.id === id);
     if (!existing) return;
-    const nowDate = new Date();
+    const nowDate = baseAtMs ? new Date(baseAtMs) : new Date();
     const now = nowDate.toISOString();
     void closeAlarmNotification(id);
 

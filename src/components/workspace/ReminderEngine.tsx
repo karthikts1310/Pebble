@@ -17,6 +17,7 @@ import {
 import {
   addNativeAlarmListener,
   consumeNativePendingActions,
+  getActiveNativeRingingAlarmId,
   isNativeAndroid,
   setNativeInAppAlarmRinging,
   stopNativeAlarmRing,
@@ -68,6 +69,7 @@ export function ReminderEngine() {
   const ringingTodoRef = useRef(ringingTodoId);
   const ringingEventRef = useRef(ringingEventId);
   const nativeReconcilingRef = useRef(false);
+  const activeNativeRingingIdRef = useRef<string | null>(null);
 
   useEffect(() => {
     ringingAlarmIdRef.current = ringingAlarmId;
@@ -119,21 +121,25 @@ export function ReminderEngine() {
     if (!hydrated || !nativeAndroid) return;
     nativeReconcilingRef.current = true;
     try {
-      const pending = await consumeNativePendingActions();
+      const [pending, activeRingingId] = await Promise.all([
+        consumeNativePendingActions(),
+        getActiveNativeRingingAlarmId(),
+      ]);
+      activeNativeRingingIdRef.current = activeRingingId;
       const currentAlarms = useWorkspaceStore.getState().allAlarms;
       for (const act of pending) {
         const target = currentAlarms.find((a) => a.id === act.alarmId);
         if (!target || !target.is_active) continue;
         if (act.action === "snooze") {
           const mins = act.snoozeMinutes ?? target.snooze_minutes ?? 10;
-          snoozeAlarm(act.alarmId, act.snoozeMinutes);
+          snoozeAlarm(act.alarmId, act.snoozeMinutes, act.atMs);
           if (ringingAlarmIdRef.current === act.alarmId) {
             stopAlarmSound();
             setRingingAlarmId(null);
             toast.success(`Snoozed for ${mins} minutes`);
           }
         } else if (act.action === "dismiss") {
-          dismissAlarm(act.alarmId);
+          dismissAlarm(act.alarmId, act.atMs);
           if (ringingAlarmIdRef.current === act.alarmId) {
             stopAlarmSound();
             setRingingAlarmId(null);
@@ -239,7 +245,10 @@ export function ReminderEngine() {
 
       firedAlarmKeysRef.current.add(fireKey);
 
-      if (nowMs - triggerMs > STALE_ALARM_GRACE_MS) {
+      if (
+        nowMs - triggerMs > STALE_ALARM_GRACE_MS &&
+        activeNativeRingingIdRef.current !== alarm.id
+      ) {
         dismissAlarm(alarm.id);
         toast.info(`Missed alarm: ${alarm.title}`, {
           description: `Scheduled for ${formatTimeOfDay(alarm.time_of_day, timeFormat)}`,

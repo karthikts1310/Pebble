@@ -22,6 +22,7 @@ type MeetingContextValue = {
   error: string;
   saving: boolean;
   select: (id: string | null) => void;
+  prepare: (title: string) => void;
   start: (title: string) => Promise<void>;
   pause: () => void;
   resume: (id?: string) => Promise<void>;
@@ -213,8 +214,12 @@ export function MeetingProvider({
         (started.current === null ? 0 : Date.now() - started.current);
       started.current = null;
       setElapsed(ms);
+      const nextStatus: Meeting["status"] =
+        ms === 0 && m.segments.length === 0 && m.status === "connecting"
+          ? "ready"
+          : "paused";
       persist(
-        { ...m, durationMs: ms, status: "paused" },
+        { ...m, durationMs: ms, status: nextStatus },
         { syncSoon, syncDelayMs: 600 }
       );
     },
@@ -474,6 +479,28 @@ export function MeetingProvider({
     }
   }
 
+  function prepare(title: string) {
+    if (!workspaceId) {
+      setError("Select a workspace first.");
+      return;
+    }
+    const m: Meeting = {
+      id: crypto.randomUUID(),
+      userId,
+      workspaceId,
+      title: title.trim() || "Untitled meeting",
+      createdAt: new Date().toISOString(),
+      status: "ready",
+      durationMs: 0,
+      segments: [],
+      chat: [],
+    };
+    setSelected(m.id);
+    setInterim("");
+    setError("");
+    persist(m, { syncSoon: true, syncDelayMs: 800 });
+  }
+
   async function start(title: string) {
     if (!workspaceId) {
       setError("Select a workspace first.");
@@ -627,6 +654,7 @@ export function MeetingProvider({
         error,
         saving,
         select,
+        prepare,
         start,
         pause,
         resume,

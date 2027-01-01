@@ -113,9 +113,16 @@ public class PebbleAlarmPlugin extends Plugin {
             exactAlarm = am != null && am.canScheduleExactAlarms();
         }
 
+        boolean fullScreenIntent = true;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+            fullScreenIntent = nm != null && nm.canUseFullScreenIntent();
+        }
+
         JSObject out = new JSObject();
         out.put("notifications", notifStatus);
         out.put("exactAlarm", exactAlarm);
+        out.put("fullScreenIntent", fullScreenIntent);
         return out;
     }
 
@@ -192,6 +199,31 @@ public class PebbleAlarmPlugin extends Plugin {
             launchNotificationSettings(ctx);
         }
         call.resolve();
+    }
+
+    @PluginMethod
+    public void openFullScreenIntentSettings(PluginCall call) {
+        Context ctx = getContext();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            Intent intent = new Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT);
+            intent.setData(Uri.parse("package:" + ctx.getPackageName()));
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            try {
+                ctx.startActivity(intent);
+            } catch (Exception e) {
+                launchAppDetailsSettings(ctx);
+            }
+        } else {
+            launchNotificationSettings(ctx);
+        }
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void getActiveRingingAlarmId(PluginCall call) {
+        JSObject res = new JSObject();
+        res.put("alarmId", PebbleAlarmService.getCurrentRingingAlarmId());
+        call.resolve(res);
     }
 
     @PluginMethod

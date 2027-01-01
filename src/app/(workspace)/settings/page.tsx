@@ -68,6 +68,7 @@ export default function SettingsPage() {
   const syncStatus = useWorkspaceStore((s) => s.syncStatus);
   const lastSyncedAt = useWorkspaceStore((s) => s.lastSyncedAt);
   const pendingCount = useWorkspaceStore((s) => s.pendingCount);
+  const syncError = useWorkspaceStore((s) => s.syncError);
   const updateProfile = useWorkspaceStore((s) => s.updateProfile);
   const switchWorkspace = useWorkspaceStore((s) => s.switchWorkspace);
   const updateWorkspace = useWorkspaceStore((s) => s.updateWorkspace);
@@ -104,8 +105,10 @@ export default function SettingsPage() {
     perms: nativePerms,
     allowNotifications,
     allowExactAlarms,
+    allowFullScreenIntent,
     revokeNotifications,
     revokeExactAlarms,
+    revokeFullScreenIntent,
   } = useNativeAlarmPermissions({
     onPermissionsGranted: handleSyncAlarmsOnPermChange,
     onPermissionsRevoked: handleSyncAlarmsOnPermChange,
@@ -751,6 +754,55 @@ export default function SettingsPage() {
               </div>
             </div>
 
+            {/* Android Lock-Screen Display Permission Row */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-[12px] border border-hairline bg-canvas p-3.5">
+              <div className="space-y-0.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="font-heading text-[14px] font-semibold text-ink">
+                    Lock-Screen Alarms
+                  </p>
+                  <span
+                    className={cn(
+                      "rounded-full px-2 py-0.5 font-heading text-[10.5px] font-semibold",
+                      nativePerms?.fullScreenIntent
+                        ? "bg-[#ECFDF3] text-[#047857]"
+                        : "bg-[#FFFBEB] text-[#B45309]"
+                    )}
+                  >
+                    {nativePerms
+                      ? nativePerms.fullScreenIntent
+                        ? "Allowed"
+                        : "Restricted"
+                      : "Checking..."}
+                  </span>
+                </div>
+                <p className="text-[12.5px] text-ink-secondary">
+                  {nativePerms?.fullScreenIntent
+                    ? "Pebble can wake your screen and show Snooze & Dismiss buttons while locked."
+                    : "Allow full-screen alarms so ringing alarms wake your screen and show Snooze & Dismiss on the lock screen."}
+                </p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                {nativePerms?.fullScreenIntent ? (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => void revokeFullScreenIntent()}
+                  >
+                    Manage
+                  </Button>
+                ) : (
+                  <Button
+                    size="sm"
+                    variant="soft"
+                    onClick={() => void allowFullScreenIntent()}
+                  >
+                    Allow Lock-Screen
+                  </Button>
+                )}
+              </div>
+            </div>
+
             {/* Battery Optimization Helper */}
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-[12px] border border-hairline bg-canvas p-3.5">
               <div>
@@ -878,12 +930,29 @@ export default function SettingsPage() {
             size="sm"
             variant="secondary"
             loading={syncStatus === "syncing"}
-            onClick={() => void syncNow().then(() => toast.success("Sync complete"))}
+            onClick={() =>
+              void syncNow().then(() => {
+                const next = useWorkspaceStore.getState();
+                if (next.syncStatus === "error") {
+                  toast.error(next.syncError || "Sync failed. Please try again.");
+                } else if (next.syncStatus === "offline") {
+                  toast.info("You're offline — changes are saved locally.");
+                } else {
+                  toast.success("Sync complete");
+                }
+              })
+            }
           >
             <RefreshCw className="h-3.5 w-3.5" />
             Sync Now
           </Button>
         </div>
+
+        {syncStatus === "error" && syncError && (
+          <div className="rounded-[12px] border border-[#FECDD3] bg-[#FFF1F2] px-3.5 py-2.5 text-[12.5px] font-medium text-[#BE123C]">
+            {syncError}
+          </div>
+        )}
 
         <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
           {[

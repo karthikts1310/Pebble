@@ -40,6 +40,7 @@ export function AndroidAlarmPermissionBanner({
     dismissGrantedFeedback,
     allowNotifications,
     allowExactAlarms,
+    allowFullScreenIntent,
   } = useNativeAlarmPermissions({
     onPermissionsGranted: handlePermissionsGranted,
     autoDismissFeedbackMs: 3500,
@@ -49,7 +50,8 @@ export function AndroidAlarmPermissionBanner({
 
   const missingNotifs = perms.notifications !== "granted";
   const missingExactAlarm = !perms.exactAlarm;
-  const allGranted = !missingNotifs && !missingExactAlarm;
+  const missingFullScreen = !perms.fullScreenIntent;
+  const allGranted = !missingNotifs && !missingExactAlarm && !missingFullScreen;
 
   if (allGranted && !grantedFeedback) {
     return null;
@@ -96,7 +98,7 @@ export function AndroidAlarmPermissionBanner({
             Allow Android alarm permissions
           </p>
           <p className="text-[12.5px] text-ink-secondary">
-            Enable notifications and exact alarms so Pebble rings reliably for 30s even when closed.
+            Enable notifications, exact alarms, and lock-screen display so Pebble rings and shows actions even when your phone is locked.
           </p>
           {grantedFeedback && (
             <p className="flex items-center gap-1.5 text-[12px] font-semibold text-[#047857]">
@@ -129,6 +131,16 @@ export function AndroidAlarmPermissionBanner({
             onClick={() => void allowExactAlarms()}
           >
             Allow Alarms
+          </Button>
+        )}
+        {missingFullScreen && (
+          <Button
+            type="button"
+            size="sm"
+            variant={missingNotifs || missingExactAlarm ? "secondary" : "soft"}
+            onClick={() => void allowFullScreenIntent()}
+          >
+            Allow Lock-Screen
           </Button>
         )}
       </div>

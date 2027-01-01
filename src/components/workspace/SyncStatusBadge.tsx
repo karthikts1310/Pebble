@@ -1,12 +1,14 @@
 "use client";
 
 import { CloudAlert, CloudCheck, CloudOff, CloudUpload } from "lucide-react";
+import { toast } from "sonner";
 import { useWorkspaceStore } from "@/store/workspace";
 import { cn } from "@/lib/utils";
 
 export function SyncStatusBadge({ compact = false }: { compact?: boolean }) {
   const syncStatus = useWorkspaceStore((s) => s.syncStatus);
   const pendingCount = useWorkspaceStore((s) => s.pendingCount);
+  const syncError = useWorkspaceStore((s) => s.syncError);
   const flushSyncNow = useWorkspaceStore((s) => s.flushSyncNow);
 
   const isSyncing = syncStatus === "syncing";
@@ -48,12 +50,22 @@ export function SyncStatusBadge({ compact = false }: { compact?: boolean }) {
     ? CloudUpload
     : CloudCheck;
 
+  const handleSyncClick = async () => {
+    await flushSyncNow();
+    const next = useWorkspaceStore.getState();
+    if (next.syncStatus === "error") {
+      toast.error(next.syncError || "Cloud sync failed. Please try again.");
+    } else if (next.syncStatus === "offline") {
+      toast.info("You're offline — changes are saved locally.");
+    }
+  };
+
   if (compact) {
     return (
       <button
         type="button"
-        onClick={() => void flushSyncNow()}
-        title={`${label} — click to sync now`}
+        onClick={() => void handleSyncClick()}
+        title={isError && syncError ? syncError : `${label} — click to sync now`}
         aria-label={`Sync status: ${label}`}
         className="inline-flex h-9 w-9 items-center justify-center rounded-[10px] hover:bg-subtle transition-colors cursor-pointer"
       >
@@ -65,8 +77,8 @@ export function SyncStatusBadge({ compact = false }: { compact?: boolean }) {
   return (
     <button
       type="button"
-      onClick={() => void flushSyncNow()}
-      title="Auto-syncs every minute · Click to sync now"
+      onClick={() => void handleSyncClick()}
+      title={isError && syncError ? syncError : "Auto-syncs changes · Click to sync now"}
       aria-label={`Sync status: ${label}`}
       className={cn(
         "inline-flex h-8 items-center gap-1.5 rounded-full border px-2.5 text-[12px] font-semibold transition-opacity hover:opacity-85 cursor-pointer",

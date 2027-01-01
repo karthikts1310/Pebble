@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { AlarmClock, CalendarDays, CheckSquare, FileText, Plus, Sparkles } from "lucide-react";
+import { AlarmClock, ArrowRight, CalendarDays, CheckSquare, FileText, Mic, Plus, Sparkles } from "lucide-react";
 import { toast } from "sonner";
 import { noteHref } from "@/lib/routes";
 import { useWorkspaceStore, type QuickCaptureType } from "@/store/workspace";
@@ -226,6 +226,32 @@ export function QuickCaptureBar() {
               </select>
             )}
           </div>
+        </div>
+
+        {/* Meeting Recorder quick strip */}
+        <div
+          className="mt-3 flex items-center gap-3 rounded-[14px] border border-[#dcd0fa] p-2.5 shadow-soft"
+          style={{ background: "linear-gradient(115deg, #ffffff 45%, #f0e9ff 100%)" }}
+        >
+          <span
+            className="relative inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-[11px] bg-selected text-brand"
+            aria-hidden="true"
+          >
+            <Mic className="h-[17px] w-[17px]" />
+            <span className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full border-2 border-white bg-[#E11D48]" />
+          </span>
+          <div className="min-w-0 flex-1">
+            <div className="font-heading text-[13px] font-bold leading-tight text-ink">Meeting Recorder</div>
+            <p className="mt-0.5 truncate text-[11.5px] leading-tight text-ink-secondary">Live transcript &amp; AI notes</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => router.push("/meetings")}
+            aria-label="Record meeting"
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-brand-gradient text-white shadow-soft transition-all hover:brightness-105 active:scale-95 cursor-pointer"
+          >
+            <ArrowRight className="h-3.5 w-3.5" />
+          </button>
         </div>
       </form>
     </div>
